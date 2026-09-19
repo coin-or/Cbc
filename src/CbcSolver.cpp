@@ -5622,6 +5622,15 @@ int CbcSolver::postprocess(
         // assert(originalSolver->isProvenOptimal());
       }
 #endif
+      // The resolve above only polishes the postprocessed (and possibly
+      // repaired) solution with the integers fixed. If it stopped short (time
+      // limit already spent, numerical trouble), its column solution is an
+      // infeasible iterate: keep the postprocessed solution instead, as the
+      // "already feasible" path does (#353).
+      if (!saveSolverFeasible && !originalSolver->isProvenOptimal()) {
+        printGeneralWarning(model_, "Final resolve did not finish, keeping postprocessed solution\n");
+        originalSolver->setColSolution(saveSolver_->getColSolution());
+      }
       babModel_->assignSolver(saveSolver_);
       memcpy(bestSolution, originalSolver->getColSolution(),
         n * sizeof(double));

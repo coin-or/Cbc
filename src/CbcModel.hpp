@@ -273,6 +273,8 @@ public:
      *  memory installed on the machine, if it can be determined -- i.e.
      *  "all the memory" -- otherwise defaults to "not checked". */
     CbcMaxMemory,
+    /// Minimum relative root-cut bound improvement to keep conflict cuts in the tree.
+    CbcKnapsackConflictMinRootGain,
     /** Just a marker, so that a static sized array can store parameters. */
     CbcLastDblParam
   };

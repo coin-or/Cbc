@@ -11085,6 +11085,19 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
 #endif
     if (!suppressCutStats)
       printGeneralMessage(model_, buffer.str());
+    const CglKnapsackCover *knapsack = dynamic_cast< const CglKnapsackCover * >(generator->generator());
+    if (knapsack && knapsack->getConflictMode()) {
+      statistics.knapconf_cuts = knapsack->numberConflictCuts();
+      statistics.knapconf_rows = knapsack->numberConflictRowsChecked();
+      statistics.knapconf_grouped = knapsack->numberConflictRowsGrouped();
+      statistics.knapconf_time = knapsack->conflictSeparationTime();
+      buffer.str("");
+      buffer << "KnapsackCover conflict-aware: " << knapsack->numberConflictCuts()
+             << " cuts, " << knapsack->numberConflictRowsGrouped() << " of "
+             << knapsack->numberConflictRowsChecked() << " rows with conflicts, "
+             << knapsack->conflictSeparationTime() << " seconds";
+      printGeneralMessage(model_, buffer.str());
+    }
   }
   // The formatted root section shows the root only. When there was a tree,
   // show what each generator did over the whole search (the old "was tried"

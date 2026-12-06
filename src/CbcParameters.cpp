@@ -707,8 +707,12 @@ void CbcParameters::addCbcParams()
   parameters_[CbcParam::SPPGRASPTUNINGPROFILE]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPFPUMP]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->setTopic("Heuristics");
+  parameters_[CbcParam::KNAPSACKCONFLICT]->setTopic("Cuts");
+  parameters_[CbcParam::KNAPSACKCONFLICTTOL]->setTopic("Cuts");
+  parameters_[CbcParam::KNAPSACKCONFLICTMINROOTGAIN]->setTopic("Cuts");
   parameters_[CbcParam::SPPGRASPROOTKEEPORIGINAL]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPNATIVEPRELP]->setTopic("Heuristics");
+  parameters_[CbcParam::KNAPSACKEXTRACUTS]->setTopic("Cuts");
 
   // Integer params — Cuts
   for (int code : { CbcParam::CUTDEPTH, CbcParam::CUTLENGTH,
@@ -929,6 +933,9 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::SPPGRASPREALSTALLWORK]->setDefault(0.0);
     parameters_[CbcParam::SPPGRASPMINNATIVECOVERAGE]->setDefault(0.0);
     parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->setDefault("legacy");
+    parameters_[CbcParam::KNAPSACKCONFLICT]->setDefault("off");
+    parameters_[CbcParam::KNAPSACKCONFLICTTOL]->setDefault(0.0);
+    parameters_[CbcParam::KNAPSACKCONFLICTMINROOTGAIN]->setDefault(0.0);
     parameters_[CbcParam::LPTIMEFREQ]->setDefault(5.0);
     parameters_[CbcParam::FPUMPTIMEFREQ]->setDefault(5.0);
     parameters_[CbcParam::PROGRESSMINCHANGE]->setDefault(1.0e-4);
@@ -1066,6 +1073,7 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::SOS]->setDefault("off");
     parameters_[CbcParam::USESOLUTION]->setDefault("off");
     parameters_[CbcParam::SPPGRASPROOTKEEPORIGINAL]->setDefault("off");
+    parameters_[CbcParam::KNAPSACKEXTRACUTS]->setDefault("off");
     parameters_[CbcParam::SPPGRASPNATIVEPRELP]->setDefault("auto");
     parameters_[CbcParam::CUTSTRATEGY]->setDefault("off");
     parameters_[CbcParam::CLIQUECUTS]->setDefault("root");
@@ -3846,6 +3854,14 @@ void CbcParameters::addCbcSolverBoolParams()
     getParam(code)->setPushFunc(CbcParamUtils::pushCbcSolverKwdParam);
   }
 
+  parameters_[CbcParam::KNAPSACKEXTRACUTS]->setup(
+    "knapsackExtra!Cuts", "Whether to add experimental root knapsack cuts",
+    "When on, the existing knapsack separator also searches ratio-greedy "
+    "covers and applies Souli and Gu-Nemhauser-Savelsbergh lifting at the "
+    "root. The existing knapsackCuts setting controls its scheduling and can "
+    "disable it entirely. Off by default; this option is experimental.",
+    CoinParam::displayPriorityLow);
+
   parameters_[CbcParam::CPX]->setup(
     "cplex!Use", "Whether to use Cplex!",
     "If the user has Cplex, but wants to use some of Cbc's heuristics then "
@@ -4070,6 +4086,39 @@ void CbcParameters::addCbcSolverCutParams()
     "knapsack!Cuts", "Whether to use Knapsack cuts",
     CUTS_LONGHELP
     " Reference: https://github.com/coin-or/Cgl/wiki/CglKnapsackCover");
+
+  parameters_[CbcParam::KNAPSACKCONFLICT]->setup(
+    "knapsackConf!lict", "Conflict-aware knapsack cover separation",
+    "Groups knapsack items whose literals (variables or complements) form a "
+    "clique of the conflict graph into one virtual item, with the weight of "
+    "its lightest item, and separates lifted covers of the aggregated "
+    "knapsack (cover by disjoint cliques cuts). post: groups seeded by a "
+    "greedy cover; pre: groups formed by decreasing LP value, with "
+    "knapsackConflictTol as maximum relative weight spread and then with "
+    "the looser spreads 0.5, 2 and any; both: post and pre. Requires the "
+    "conflict graph (see cgraph).",
+    CoinParam::displayPriorityLow);
+  parameters_[CbcParam::KNAPSACKCONFLICT]->appendKwd("off", 0);
+  parameters_[CbcParam::KNAPSACKCONFLICT]->appendKwd("post", 1);
+  parameters_[CbcParam::KNAPSACKCONFLICT]->appendKwd("pre", 2);
+  parameters_[CbcParam::KNAPSACKCONFLICT]->appendKwd("both", 3);
+  parameters_[CbcParam::KNAPSACKCONFLICT]->setDefault("off");
+
+  parameters_[CbcParam::KNAPSACKCONFLICTTOL]->setup(
+    "knapsackConflictTol", "Weight tolerance for conflict-aware knapsack groups",
+    0.0, 1.0e10,
+    "Maximum relative weight spread (max/min - 1) of a group formed by "
+    "knapsackConflict pre. 0 groups only equal weights.",
+    CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KNAPSACKCONFLICTMINROOTGAIN]->setup(
+    "knapsackConflictMinRootGain", "Minimum root bound gain for tree conflict separation",
+    0.0, 1.0e10,
+    "If positive and the total root-cut bound improvement divided by "
+    "max(1, abs(initial root bound)) is smaller than this value, disable "
+    "conflict-aware knapsack separation in the tree. Ordinary knapsack "
+    "cuts are unaffected. 0 disables this safeguard.",
+    CoinParam::displayPriorityLow);
 
   parameters_[CbcParam::LAGOMORYCUTS]->setup(
     "lagomory!Cuts", "Whether to use Lagrangean Gomory cuts",

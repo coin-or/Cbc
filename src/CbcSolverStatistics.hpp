@@ -131,6 +131,13 @@ public:
    * from individual logs. */
   double postprocess_time = 0.0;
 
+  /** Conflict-aware knapsack cover separation (-knapsackConflict): cuts
+   * added, rows examined, rows with conflicting items, and seconds spent */
+  int knapconf_cuts = 0;
+  int knapconf_rows = 0;
+  int knapconf_grouped = 0;
+  double knapconf_time = 0.0;
+
   /** Number of cut generators */
   int number_generators = 0;
 

@@ -4,6 +4,7 @@
 
 #include "CbcModel.hpp"
 #include "CbcCompareObjective.hpp"
+#include "CbcCutGenerator.hpp"
 #include "CbcEventHandler.hpp"
 #include "CbcTree.hpp"
 #include "Cbc_C_Interface.h"
@@ -305,6 +306,27 @@ int runRootTimeLimit(double sense, int pass)
   return !passed;
 }
 
+int runKnapsackRootSafeguard(double sense, double threshold, bool expectTree)
+{
+  OsiClpSolverInterface solver;
+  double optimum;
+  makeKnapsack(sense, solver, optimum);
+  solver.initialSolve();
+  CbcModel model(solver);
+  model.setLogLevel(0);
+  model.setMaximumNodes(1);
+  model.setDblParam(CbcModel::CbcKnapsackConflictMinRootGain, threshold);
+  CglKnapsackCover knapsack;
+  knapsack.setConflictMode(3);
+  model.addCutGenerator(&knapsack, -99, "KnapsackCover");
+  model.branchAndBound();
+  CglKnapsackCover *result = dynamic_cast< CglKnapsackCover * >(model.cutGenerator(0)->generator());
+  const bool passed = result && result->getConflictMode() == 3 && result->conflictTreeEnabled() == expectTree;
+  printf("  %s: knapsack safeguard sense=%.0f threshold=%.6g tree=%d\n",
+    passed ? "ok" : "FAIL", sense, threshold, result ? result->conflictTreeEnabled() : -1);
+  return !passed;
+}
+
 int main(int argc, char **argv)
 {
   if (argc > 2) {
@@ -321,6 +343,9 @@ int main(int argc, char **argv)
       ++failures;
   }
   for (double sense : { 1.0, -1.0 }) {
+    failures += runKnapsackRootSafeguard(sense, 0.0, true);
+    failures += runKnapsackRootSafeguard(sense, 0.001, true);
+    failures += runKnapsackRootSafeguard(sense, 0.02, false);
     for (int pass : { 0, 1 })
       failures += runRootTimeLimit(sense, pass);
     for (int threads : { 0, 2 }) {

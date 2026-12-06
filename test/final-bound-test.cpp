@@ -240,9 +240,10 @@ int run(int threads, double sense, int limit, double frequency, int stopMode = 0
     || (threads ? bound <= frontier->bound + 1.0e-7 && bound > rootBound + 1.0e-7
                 : fabs(bound - frontier->bound) < 1.0e-7);
   const bool stopped = stopMode == 3 ? model.status() == 1 && model.secondaryStatus() == 9
-    : stopMode == 2 ? model.isSecondsLimitReached()
-    : stopMode == 1 ? model.secondaryStatus() == 5
-    : limit <= 30 ? model.isNodeLimitReached() : model.isProvenOptimal();
+    : stopMode == 2                  ? model.isSecondsLimitReached()
+    : stopMode == 1                  ? model.secondaryStatus() == 5
+    : limit <= 30                    ? model.isNodeLimitReached()
+                                     : model.isProvenOptimal();
   const bool callback = limit == 10000 && !stopMode ? true : fabs(bound - frontier->endBound) < 1.0e-7;
   const bool finished = limit == 10000 && !stopMode ? fabs(bound - optimum) < 1.0e-7 : true;
   const bool frontierPresent = (limit != 30 && stopMode != 3) || frontier->captured;

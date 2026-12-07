@@ -307,14 +307,27 @@ int runRootTimeLimit(double sense, int pass)
   return !passed;
 }
 
+class SafeguardMessageHandler : public CoinMessageHandler {
+public:
+  int print() override
+  {
+    if (std::string(messageBuffer()).find("Knapsack conflict tree safeguard:") != std::string::npos)
+      sawSafeguard = true;
+    return 0;
+  }
+  bool sawSafeguard = false;
+};
+
 int runKnapsackRootSafeguard(double sense, double threshold, bool expectTree)
 {
   OsiClpSolverInterface solver;
   double optimum;
   makeKnapsack(sense, solver, optimum);
   solver.initialSolve();
+  SafeguardMessageHandler handler;
   CbcModel model(solver);
-  model.setLogLevel(0);
+  model.passInMessageHandler(&handler);
+  model.setLogLevel(1);
   model.setMaximumNodes(1);
   model.setDblParam(CbcModel::CbcKnapsackConflictMinRootGain, threshold);
   CglKnapsackCover knapsack;
@@ -322,7 +335,8 @@ int runKnapsackRootSafeguard(double sense, double threshold, bool expectTree)
   model.addCutGenerator(&knapsack, -99, "KnapsackCover");
   model.branchAndBound();
   CglKnapsackCover *result = dynamic_cast< CglKnapsackCover * >(model.cutGenerator(0)->generator());
-  const bool passed = result && result->getConflictMode() == 3 && result->conflictTreeEnabled() == expectTree;
+  const bool passed = result && result->getConflictMode() == 3 && result->conflictTreeEnabled() == expectTree
+    && handler.sawSafeguard == (threshold > 0.0);
   printf("  %s: knapsack safeguard sense=%.0f threshold=%.6g tree=%d\n",
     passed ? "ok" : "FAIL", sense, threshold, result ? result->conflictTreeEnabled() : -1);
   return !passed;

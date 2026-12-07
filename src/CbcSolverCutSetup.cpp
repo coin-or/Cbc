@@ -9,7 +9,7 @@
 #include "CbcConfig.h"
 
 #include "CoinPragma.hpp"
-#include "CoinError.hpp"
+#include "CoinTime.hpp"
 
 #include "CbcCutGenerator.hpp"
 #include "CbcModel.hpp"
@@ -25,12 +25,7 @@
 #include "CglGomory.hpp"
 #include "CglImpliedClique.hpp"
 #include "CglKnapsackCover.hpp"
-#if defined(__has_include)
-#if __has_include("CglKnapsackCoverExperimental.hpp")
 #include "CglKnapsackCoverExperimental.hpp"
-#define CBC_HAS_EXPERIMENTAL_KNAPSACK 1
-#endif
-#endif
 #include "CglLandP.hpp"
 #include "CglMixedIntegerRounding2.hpp"
 #include "CglOddWheel.hpp"
@@ -82,15 +77,20 @@ CbcRootCutSettings resolveRootCutSettings(
 }
 
 namespace {
-#ifdef CBC_HAS_EXPERIMENTAL_KNAPSACK
 class CbcKnapsackCoverWithExtraCuts : public CglKnapsackCover {
 public:
   virtual CglCutGenerator *clone() const { return new CbcKnapsackCoverWithExtraCuts(*this); }
   virtual void generateCuts(const OsiSolverInterface &si, OsiCuts &cuts, const CglTreeInfo info)
   {
+    const double limit = getMaxSeconds();
+    const double start = limit > 0.0 ? CoinGetTimeOfDay() : 0.0;
     CglKnapsackCover::generateCuts(si, cuts, info);
     if (!info.inTree) {
+      const double remaining = limit > 0.0 ? limit - (CoinGetTimeOfDay() - start) : 0.0;
+      if (limit > 0.0 && remaining <= 0.0)
+        return;
       CglKnapsackCoverExperimental extra;
+      extra.setMaxSeconds(remaining);
       extra.setMaxRowSize(50);
       extra.setMaxCuts(10000);
       extra.setCoverMethod(CglKnapsackCoverExperimental::RatioGreedy);
@@ -100,7 +100,6 @@ public:
     }
   }
 };
-#endif
 
 // -cutSwitchOff key for each name a generator is registered under below.
 // The key is the option that enables it, minus "Cuts", in lower case.
@@ -601,16 +600,9 @@ void installCutGenerators(
   if (knapsackMode) {
     CglKnapsackCover plainKnapsackGen;
     CglKnapsackCover *knapsackGen = &plainKnapsackGen;
-#ifdef CBC_HAS_EXPERIMENTAL_KNAPSACK
     CbcKnapsackCoverWithExtraCuts extraKnapsackGen;
-#endif
     if (parameters[CbcParam::KNAPSACKEXTRACUTS]->modeVal()) {
-#ifdef CBC_HAS_EXPERIMENTAL_KNAPSACK
       knapsackGen = &extraKnapsackGen;
-#else
-      throw CoinError("knapsackExtraCuts requires a Cgl build with experimental knapsack support",
-        "installCutGenerators", "CbcSolverCutSetup");
-#endif
     }
     knapsackGen->setConflictMode(parameters[CbcParam::KNAPSACKCONFLICT]->modeVal());
     knapsackGen->setConflictWeightTolerance(parameters[CbcParam::KNAPSACKCONFLICTTOL]->dblVal());

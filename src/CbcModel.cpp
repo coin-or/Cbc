@@ -62,6 +62,7 @@ extern int gomory_try;
 #include <cassert>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
 // include Presolve from Clp
 #include "ClpDualRowDantzig.hpp"
 #include "ClpNode.hpp"
@@ -4358,13 +4359,17 @@ void CbcModel::branchAndBound(int doStatistics)
       if (knapsack) {
         knapsack->setConflictTreeSuppressed(disableConflict);
         if (threshold > 0.0 && knapsack->getConflictMode() && messageHandler()->logLevel() >= 1) {
-          if (usableBounds)
-            printf("Knapsack conflict tree safeguard: initial %.12g, root %.12g, relative gain %.6g, threshold %.6g: %s\n",
+          if (usableBounds) {
+            char general[256];
+            std::snprintf(general, sizeof(general), "Knapsack conflict tree safeguard: initial %.12g, root %.12g, relative gain %.6g, threshold %.6g: %s",
               originalContinuousObjective_, rootBound,
               gain / std::max(1.0, std::fabs(originalContinuousObjective_)), threshold,
               disableConflict ? "disabled" : "enabled");
-          else
-            printf("Knapsack conflict tree safeguard: root bound unavailable; left enabled\n");
+            messageHandler()->message(CBC_GENERAL, messages()) << general << CoinMessageEol;
+          } else {
+            messageHandler()->message(CBC_GENERAL, messages())
+              << "Knapsack conflict tree safeguard: root bound unavailable; left enabled" << CoinMessageEol;
+          }
         }
       }
     }

@@ -32,6 +32,10 @@ Dependencies:
     URL: https://github.com/coin-or-tools/ThirdParty-Mumps
     Version: stable/3.0
     Required: Optional
+  - Description: ThirdParty wrapper for building PaPILO (presolver; needs the Boost headers)
+    URL: https://github.com/coin-or-tools/ThirdParty-Papilo
+    Version: master
+    Required: Optional
   - Description: Sample data files
     URL: https://github.com/coin-or-tools/Data-Sample
     Version: master

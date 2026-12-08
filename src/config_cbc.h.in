@@ -21,6 +21,9 @@
 /* Define to 1 if Nauty is available. */
 #undef CBC_HAS_NAUTY
 
+/* Define to 1 to offer PaPILO as a presolver (-preprocess papilo). */
+#undef CBC_USE_PAPILO
+
 /* Git hash at configure time */
 #undef CBC_GIT_HASH
 

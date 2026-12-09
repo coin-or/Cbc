@@ -150,6 +150,10 @@ public:
   /** Cut generator name */
   const char **name_generators = NULL;
 
+  /** True once a solve has set result: before that there is nothing to
+      write. */
+  bool hasResult() const { return !result.empty(); }
+
   /**
    * Append the collected statistics to a CSV file.
    *

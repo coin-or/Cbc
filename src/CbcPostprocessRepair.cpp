@@ -19,8 +19,11 @@
 bool CbcPostprocessSolutionIsFeasible(
   OsiSolverInterface *saveSolver,
   OsiSolverInterface *originalSolver,
-  double tolerance)
+  double tolerance,
+  bool *onlyContinuousBounds)
 {
+  if (onlyContinuousBounds)
+    *onlyContinuousBounds = false;
   int nCols = originalSolver->getNumCols();
   if (saveSolver->getNumCols() < nCols)
     return false; // unexpected column-count mismatch: let the repair handle it
@@ -43,6 +46,23 @@ bool CbcPostprocessSolutionIsFeasible(
     if (rowLb[r] - lhs > tolerance * std::max(1.0, fabs(rowLb[r]))
       || lhs - rowUb[r] > tolerance * std::max(1.0, fabs(rowUb[r])))
       return false;
+  }
+  // Column bounds, with the same relative tolerance
+  const double *colLb = originalSolver->getColLower();
+  const double *colUb = originalSolver->getColUpper();
+  bool continuousViolated = false;
+  for (int j = 0; j < nCols; j++) {
+    if (colLb[j] - sol[j] > tolerance * std::max(1.0, fabs(colLb[j]))
+      || sol[j] - colUb[j] > tolerance * std::max(1.0, fabs(colUb[j]))) {
+      if (originalSolver->isInteger(j))
+        return false;
+      continuousViolated = true;
+    }
+  }
+  if (continuousViolated) {
+    if (onlyContinuousBounds)
+      *onlyContinuousBounds = true;
+    return false;
   }
   return true;
 }

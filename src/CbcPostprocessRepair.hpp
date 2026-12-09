@@ -40,20 +40,26 @@ void CbcRepairPostprocessSolution(
 
 // Cheap feasibility check: recomputes every row's activity from saveSolver's
 // current solution against originalSolver's row bounds/matrix (the full,
-// pre-LP-presolve constraint set) and returns true iff every row is satisfied
-// within tolerance. Intended to be called BEFORE CbcRepairPostprocessSolution
+// pre-LP-presolve constraint set), checks the solution against
+// originalSolver's column bounds, and returns true iff every row and every
+// column bound is satisfied within tolerance. Integrality is not checked.
+// Intended to be called BEFORE CbcRepairPostprocessSolution
 // so that its (potentially expensive, and occasionally harmful — see the
 // "fiball" postprocess-infeasibility investigation) repair phases are only
 // invoked when actually needed.
-// The tolerance is relative to the size of the bound: a row with bound b may
-// be violated by tolerance * max(1, |b|), so that rounding on a row with a
-// large bound does not count as a violation. (PaPILO's postsolve check, which
-// is absolute, failed on MIPLIB's supportcase7 for 1.1e-6 on a row with
-// bound -2874.)
+// The tolerance is relative to the size of the bound: a row or column with
+// bound b may be violated by tolerance * max(1, |b|), so that rounding on a
+// row with a large bound does not count as a violation. (PaPILO's postsolve
+// check, which is absolute, failed on MIPLIB's supportcase7 for 1.1e-6 on a
+// row with bound -2874.)
+// If onlyContinuousBounds is given, it is set to true when the only
+// violations are of continuous variables' bounds (the rows and the integer
+// variables' bounds are satisfied), and to false otherwise.
 bool CbcPostprocessSolutionIsFeasible(
   OsiSolverInterface *saveSolver,
   OsiSolverInterface *originalSolver,
-  double tolerance = 1.0e-6);
+  double tolerance = 1.0e-6,
+  bool *onlyContinuousBounds = nullptr);
 
 // The largest violation by sol (originalSolver->getNumCols() values) of
 // originalSolver's rows and column bounds, each relative to the size of the

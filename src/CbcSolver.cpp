@@ -6425,6 +6425,9 @@ int CbcSolver::solveInitialLp(
       double value = columnPrimal[iColumn];
       double above = value - columnLower[iColumn];
       double below = columnUpper[iColumn] - value;
+      // If both large then make larger (but still not much larger)
+      if (above>=1.0e12&&below>=1.0e12)
+	largest = std::max(largest,1.0001e10);
       if (above < 1.0e12) {
         largest = std::max(largest, above);
       }
@@ -12014,7 +12017,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
 #endif
       // TODO: See what's going on with these free-standing parameters
       initialPumpTune_ = 1005043;
-      tunePreProcess = 6;
+      tunePreProcess = 6; // should be 6|512 (but fails make test fix test!);
       probingMode = CbcParameters::CGIfMove;
       parameters[CbcParam::DIVEOPT]->setVal(2);
       // Only apply the strategy default for FPUMPITS if the user hasn't set it

@@ -1978,7 +1978,7 @@ normal - nonzero column variables
 </details>
 <details class="param" data-search="writestatistics writes collected statistics to csv file">
   <summary><span class="pname"><code>-writeStatistics</code></span><span class="badge badge-act">Action</span><span class="pshort">writes collected statistics to CSV file</span></summary>
-  <div class="pbody"><p class="plong">This writes the statistics gathered so far to the file designated by csvStatistics (default &#x27;stats.csv&#x27;). If no file name is supplied when the command is run, the previous CSV statistics file name is used.</p></div>
+  <div class="pbody"><p class="plong">This writes the statistics gathered so far to the file designated by csvStatistics (default &#x27;stats.csv&#x27;). If no file name is supplied when the command is run, the previous CSV statistics file name is used. Among the columns, objective is the best solution&#x27;s objective, bound the best possible objective at the end of the search (empty if none is known), continuous the LP relaxation&#x27;s objective and tightened the objective after the root node&#x27;s cuts.</p></div>
 </details>
 <details class="param" data-search="writefeatures writes instance features to csv file">
   <summary><span class="pname"><code>-writeFeatures</code></span><span class="badge badge-act">Action</span><span class="pshort">writes instance features to CSV file</span></summary>
@@ -2006,7 +2006,7 @@ All features are computed in O(nz) time.</p></div>
 </details>
 <details class="param" data-search="csvstatistics sets file name for writing out statistics">
   <summary><span class="pname"><code>-csvStatistics</code></span><span class="badge badge-file">File</span><span class="pshort">sets file name for writing out statistics</span></summary>
-  <div class="pbody"><p class="plong">This appends statistics to given file name.  If name is not specified, the previous value will be used. This is initialized to &#x27;&#x27;, i.e. it must be set. Adds header if file empty or does not exist.</p></div>
+  <div class="pbody"><p class="plong">This sets the file that writeStatistics appends statistics to; it writes nothing itself, so for example use &#x27;cbc model.mps -csvStatistics r.csv -solve -writeStatistics&#x27;. If name is not specified, the previous value will be used. This is initialized to &#x27;stats.csv&#x27;. writeStatistics adds a header line if the file does not exist yet.</p></div>
 </details>
 <details class="param" data-search="exportfile sets name for file to export model to">
   <summary><span class="pname"><code>-exportFile</code></span><span class="badge badge-file">File</span><span class="pshort">sets name for file to export model to</span></summary>

@@ -44,14 +44,21 @@ public:
   /** Elapsed time from solver start */
   double elapsed_seconds = 0.0;
 
-  /** LP relaxation cost */
+  /** LP relaxation cost, in the model's own sense like obj */
   double continuous = 0.0;
 
   /** LP relaxation time */
   double lp_seconds = 0.0;
 
-  /** Cost after tightening LP relaxation with cuts */
+  /** Cost after tightening LP relaxation with cuts: the bound at the end of
+      the root node, not the final bound (see bound) */
   double tighter = 0.0;
+
+  /** Best possible objective at the end of the search: the lower bound when
+      minimising, the upper bound when maximising. Left at 1e50 when branch
+      and bound does not run; the CSV then has an empty field, as it has
+      when no bound is known. */
+  double bound = 1.0e50;
 
   /** Time spent generating cuts */
   double cut_time = 0.0;

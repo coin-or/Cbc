@@ -2554,7 +2554,7 @@ This will write a binary solution file to the file set by 'solBinaryFile'. To re
 
 writes collected statistics to CSV file
 
-This writes the statistics gathered so far to the file designated by csvStatistics (default 'stats.csv'). If no file name is supplied when the command is run, the previous CSV statistics file name is used.
+This writes the statistics gathered so far to the file designated by csvStatistics (default 'stats.csv'). If no file name is supplied when the command is run, the previous CSV statistics file name is used. Among the columns, objective is the best solution's objective, bound the best possible objective at the end of the search (empty if none is known), continuous the LP relaxation's objective and tightened the objective after the root node's cuts.
 
 ### `-writeFeatures`
 
@@ -2590,7 +2590,7 @@ Sets the file name used by writeFeatures. If name is not specified the previous 
 
 sets file name for writing out statistics
 
-This appends statistics to given file name.  If name is not specified, the previous value will be used. This is initialized to '', i.e. it must be set. Adds header if file empty or does not exist.
+This sets the file that writeStatistics appends statistics to; it writes nothing itself, so for example use 'cbc model.mps -csvStatistics r.csv -solve -writeStatistics'. If name is not specified, the previous value will be used. This is initialized to 'stats.csv'. writeStatistics adds a header line if the file does not exist yet.
 
 ### `-exportFile`
 

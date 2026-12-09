@@ -45,9 +45,22 @@ void CbcRepairPostprocessSolution(
 // so that its (potentially expensive, and occasionally harmful — see the
 // "fiball" postprocess-infeasibility investigation) repair phases are only
 // invoked when actually needed.
+// The tolerance is relative to the size of the bound: a row with bound b may
+// be violated by tolerance * max(1, |b|), so that rounding on a row with a
+// large bound does not count as a violation. (PaPILO's postsolve check, which
+// is absolute, failed on MIPLIB's supportcase7 for 1.1e-6 on a row with
+// bound -2874.)
 bool CbcPostprocessSolutionIsFeasible(
   OsiSolverInterface *saveSolver,
   OsiSolverInterface *originalSolver,
   double tolerance = 1.0e-6);
+
+// The largest violation by sol (originalSolver->getNumCols() values) of
+// originalSolver's rows and column bounds, each relative to the size of the
+// bound it violates (divided by max(1, |bound|)), as in
+// CbcPostprocessSolutionIsFeasible(). Integrality is not checked.
+double CbcPostprocessSolutionViolation(
+  const double *sol,
+  OsiSolverInterface *originalSolver);
 
 #endif // CbcPostprocessRepair_H

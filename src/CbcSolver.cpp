@@ -5553,6 +5553,15 @@ int CbcSolver::postprocess(
             printGeneralMessage(model_, buffer.str());
           }
         } else {
+          if (fullModel && model_.messageHandler()->logLevel() >= 2
+            && saveSolver_->getNumCols() >= fullModel->getNumCols()) {
+            buffer.str("");
+            buffer << "Postprocess solution violates the problem by "
+                   << CbcPostprocessSolutionViolation(saveSolver_->getColSolution(), fullModel)
+                   << " (relative to the size of the bound) - running the repair pass"
+                   << std::endl;
+            printGeneralMessage(model_, buffer.str());
+          }
           CbcRepairPostprocessSolution(saveSolver_, fullModel, babModel_, process);
           // Repair may have fixed the violations it targeted -- recheck so
           // the LP2 skip below can still trigger when it did.
@@ -5597,6 +5606,14 @@ int CbcSolver::postprocess(
       if (saveSolverFeasible) {
         originalSolver->setColSolution(saveSolver_->getColSolution());
       } else {
+        // LP2 replaces saveSolver_'s solution: keep it, and how far it is
+        // from feasible, to fall back on if LP2 does worse (see below).
+        const bool checkLp2 = fullModel && n >= fullModel->getNumCols();
+        std::vector< double > postSolution(saveSolver_->getColSolution(),
+          saveSolver_->getColSolution() + n);
+        const double postViolation = checkLp2
+          ? CbcPostprocessSolutionViolation(postSolution.data(), fullModel)
+          : COIN_DBL_MAX;
         CbcBoundPropagation bp;
         const double bpRemaining = std::max(
           babModel_->getMaximumSeconds() - babModel_->getCurrentSeconds(), 1.0);
@@ -5620,6 +5637,80 @@ int CbcSolver::postprocess(
             osiclp->getModelPtr()->checkUnscaledSolution();
         }
         // assert(originalSolver->isProvenOptimal());
+        // LP2 starts from the basis of babModel_'s (preprocessed) model and
+        // the bounds the propagation above gives, and on a badly scaled model
+        // it can stop at a solution that violates the problem. On MIPLIB's
+        // supportcase7 with -preprocess papilo it gave 111 rows violated by
+        // more than 1e-6 (up to 5.9e-5) and an objective 0.22 better than the
+        // optimum, although the same integer values with the LP solved from
+        // scratch give the optimum. So check its solution. If it is not
+        // feasible, solve the LP again with saveSolver_'s bounds from an
+        // all-slack basis (presolve, dual simplex); if that does not give a
+        // feasible solution either, keep whichever of the solutions (LP2's,
+        // the new LP's, postprocessing's) violates the problem least.
+        if (checkLp2) {
+          const double tolerance = 1.0e-6;
+          const bool lpOptimal = originalSolver->isProvenOptimal();
+          const double lpViolation = CbcPostprocessSolutionViolation(
+            originalSolver->getColSolution(), fullModel);
+          if (!lpOptimal || lpViolation > tolerance) {
+            std::vector< double > lpSolution(originalSolver->getColSolution(),
+              originalSolver->getColSolution() + n);
+            originalSolver->setColLower(saveSolver_->getColLower());
+            originalSolver->setColUpper(saveSolver_->getColUpper());
+            CoinWarmStartBasis *slack = dynamic_cast< CoinWarmStartBasis * >(
+              originalSolver->getEmptyWarmStart());
+            originalSolver->setWarmStart(slack);
+            delete slack;
+            bool saveDual, savePresolve;
+            OsiHintStrength saveDualStrength, savePresolveStrength;
+            originalSolver->getHintParam(OsiDoDualInInitial, saveDual, saveDualStrength);
+            originalSolver->getHintParam(OsiDoPresolveInInitial, savePresolve, savePresolveStrength);
+            originalSolver->setHintParam(OsiDoDualInInitial, true, OsiHintTry);
+            originalSolver->setHintParam(OsiDoPresolveInInitial, true, OsiHintTry);
+            originalSolver->initialSolve();
+            originalSolver->setHintParam(OsiDoDualInInitial, saveDual, saveDualStrength);
+            originalSolver->setHintParam(OsiDoPresolveInInitial, savePresolve, savePresolveStrength);
+            const bool newOptimal = originalSolver->isProvenOptimal();
+            const double newViolation = CbcPostprocessSolutionViolation(
+              originalSolver->getColSolution(), fullModel);
+            const char *kept = "the new LP's";
+            double keptViolation = newViolation;
+            if (!newOptimal || newViolation > tolerance) {
+              if (lpViolation < keptViolation) {
+                kept = "the first LP's";
+                keptViolation = lpViolation;
+                originalSolver->setColSolution(lpSolution.data());
+              }
+              if (postViolation < keptViolation) {
+                kept = "postprocessing's";
+                keptViolation = postViolation;
+                originalSolver->setColSolution(postSolution.data());
+              }
+            }
+            buffer.str("");
+            buffer << "Postprocessing: the LP with the integer variables fixed "
+                   << (lpOptimal ? "ended optimal" : "did not end optimal")
+                   << " with a solution violating the problem by " << lpViolation
+                   << "; solved again from scratch it "
+                   << (newOptimal ? "ended optimal" : "did not end optimal")
+                   << ", violation " << newViolation
+                   << "; kept " << kept << " solution (violation " << keptViolation
+                   << "; before the LP " << postViolation << ")" << std::endl;
+            printGeneralMessage(model_, buffer.str());
+            if (keptViolation > tolerance) {
+              buffer.str("");
+              buffer << "Warning: the solution after postprocessing violates the problem by "
+                     << keptViolation << " (relative to the size of the bound)" << std::endl;
+              printGeneralMessage(model_, buffer.str());
+            }
+          } else if (model_.messageHandler()->logLevel() >= 2) {
+            buffer.str("");
+            buffer << "Postprocessing: the LP with the integer variables fixed is feasible (violation "
+                   << lpViolation << "; before the LP " << postViolation << ")" << std::endl;
+            printGeneralMessage(model_, buffer.str());
+          }
+        }
       }
 #endif
       babModel_->assignSolver(saveSolver_);

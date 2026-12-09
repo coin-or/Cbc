@@ -78,6 +78,12 @@ AC_COIN_CHK_GNU_READLINE([CbcLib])
 # Ampl Solver library
 AC_COIN_CHK_PKG(ASL,[CbcLib],[coinasl])
 
+# GLPK, for reading GMPL models. CbcSolver calls GLPK itself when CoinUtils
+# was built with it (COINUTILS_HAS_GLPK), so Cbc has to link it too: on
+# platforms that do not allow undefined symbols in a shared library, it is
+# not enough that CoinUtils links it.
+AC_COIN_CHK_PKG(Glpk,[CbcLib],[coinglpk])
+
 # Nauty library (for symmetry detection).
 AC_COIN_CHK_PKG([Nauty],[CbcLib],[nauty])
 

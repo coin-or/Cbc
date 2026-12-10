@@ -717,7 +717,7 @@ public:
   //@{
 
   CbcParam *operator[](std::size_t idx){
-     return getParam(idx);
+     return getParam(static_cast<int>(idx));
   }
    
   //@}

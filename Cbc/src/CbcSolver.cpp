@@ -8100,12 +8100,15 @@ int CbcMain1(int argc, const char *argv[],
                 statistics_sys_seconds = CoinSysTime();
                 statistics_elapsed_seconds = CoinWallclockTime();
                 statistics_obj = babModel_->getObjValue();
-                statistics_continuous = babModel_->getContinuousObjective();
-                statistics_tighter = babModel_->rootObjectiveAfterCuts();
+                // Kept as for a minimisation, unlike getObjValue(); see the
+                // "Cuts at root node changed objective" message.
+                double statisticsSense = babModel_->solver()->getObjSense();
+                statistics_continuous = babModel_->getContinuousObjective() * statisticsSense;
+                statistics_tighter = babModel_->rootObjectiveAfterCuts() * statisticsSense;
                 statistics_nodes = babModel_->getNodeCount();
                 statistics_iterations = babModel_->getIterationCount();
                 ;
-                statistics_result = statusName[iStat];
+                statistics_result = statusName[iStat] + minor[iStat2];
                 ;
                 if (!noPrinting_) {
                   sprintf(generalPrint, "\nResult - %s%s\n",

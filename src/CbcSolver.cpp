@@ -3716,16 +3716,12 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
   CbcParam *cbcParam = parameters[CbcParam::IMPORT];
   cbcParam->readValue(inputQueue, fileName, &message);
   bool canOpen = false;
-  bool absolutePath = true;
   CoinParamUtils::processFile(fileName,
     parameters[CbcParam::DIRECTORY]->dirName());
   if (fileName == "") {
     fileName = parameters[CbcParam::IMPORTFILE]->fileName();
   } else {
     parameters[CbcParam::IMPORTFILE]->setFileName(fileName);
-  }
-  if (fileName[0] != '/' && fileName[0] != '\\' && !strchr(fileName.c_str(), ':')) {
-    absolutePath = false;
   }
   // See if gmpl file
   int gmpl = 0;
@@ -3746,14 +3742,14 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
     size_t percent = fileName.find('%');
     if (percent < length && percent > 0) {
 #ifdef COINUTILS_HAS_GLPK
-      gmpl = 1;
-      fileName = fileName.substr(0, percent);
+      // model%data: processFile() above put the directory in front of the
+      // model file only
       gmplData = fileName.substr(percent + 1);
-      if (!absolutePath) {
-        fileName = parameters[CbcParam::DIRECTORY]->dirName() + fileName;
-        gmplData = parameters[CbcParam::DIRECTORY]->dirName() + fileName;
-      }
-      gmpl = (percent < length - 1) ? 2 : 1;
+      fileName = fileName.substr(0, percent);
+      if (!gmplData.empty())
+        CoinParamUtils::processFile(gmplData,
+          parameters[CbcParam::DIRECTORY]->dirName());
+      gmpl = gmplData.empty() ? 1 : 2;
       printf("GMPL model file %s and data file %s\n",
         fileName.c_str(), gmplData.c_str());
 #else
@@ -3799,6 +3795,9 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
     status = lpSolver->readGMPL(
       fileName.c_str(), (gmpl == 2) ? gmplData.c_str() : NULL,
       keepImportNames_ != 0, &coin_glp_tran_, &coin_glp_prob_);
+#else
+    printGeneralMessage(model_, "Clp was not built with GMPL support");
+    status = -1;
 #endif
   } else {
 #ifdef KILL_ZERO_READLP

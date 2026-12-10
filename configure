@@ -722,6 +722,8 @@ COIN_HAS_PAPILO_FALSE
 COIN_HAS_PAPILO_TRUE
 COIN_HAS_NAUTY_FALSE
 COIN_HAS_NAUTY_TRUE
+COIN_HAS_GLPK_FALSE
+COIN_HAS_GLPK_TRUE
 COIN_HAS_ASL_FALSE
 COIN_HAS_ASL_TRUE
 COIN_HAS_READLINE_FALSE
@@ -923,6 +925,9 @@ enable_readline
 with_asl
 with_asl_lflags
 with_asl_cflags
+with_glpk
+with_glpk_lflags
+with_glpk_cflags
 with_nauty
 with_nauty_lflags
 with_nauty_cflags
@@ -1684,6 +1689,16 @@ Optional Packages:
   --with-asl-lflags       Linker flags for ASL appropriate for your
                           environment. (Most often, -l specs for libraries.)
   --with-asl-cflags       Compiler flags for ASL appropriate for your
+                          environment. (Most often, -I specs for header file
+                          directories.)
+  --without-glpk          Do not use Glpk. If an argument is given to
+                          --with-glpk, then 'yes' is equivalent to
+                          --with-glpk, 'no' is equivalent to
+                          --without-glpk and any other argument is applied as
+                          for --with-glpk-lflags.
+  --with-glpk-lflags      Linker flags for Glpk appropriate for your
+                          environment. (Most often, -l specs for libraries.)
+  --with-glpk-cflags      Compiler flags for Glpk appropriate for your
                           environment. (Most often, -I specs for header file
                           directories.)
   --without-nauty         Do not use Nauty. If an argument is given to
@@ -21200,6 +21215,253 @@ printf "%s\n" "#define CBC_HAS_ASL 1" >>confdefs.h
   fi
 
 
+# GLPK, for reading GMPL models. CbcSolver calls GLPK itself when CoinUtils
+# was built with it (COINUTILS_HAS_GLPK), so Cbc has to link it too: on
+# platforms that do not allow undefined symbols in a shared library, it is
+# not enough that CoinUtils links it.
+
+
+
+
+
+
+
+  { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for package Glpk" >&5
+printf %s "checking for package Glpk... " >&6; }
+
+
+
+
+
+
+
+
+  coin_has_glpk=noInfo
+  if test x"$COIN_SKIP_PROJECTS" != x ; then
+    for pkg in `echo $COIN_SKIP_PROJECTS | tr '[:upper:]' '[:lower:]'` ; do
+      if test "$pkg" = "glpk" ; then
+        coin_has_glpk=skipping
+      fi
+    done
+  fi
+
+
+  if test "$coin_has_glpk" != skipping ; then
+
+
+
+
+# Check whether --with-glpk was given.
+if test ${with_glpk+y}
+then :
+  withval=$with_glpk;
+fi
+
+
+
+# Check whether --with-glpk-lflags was given.
+if test ${with_glpk_lflags+y}
+then :
+  withval=$with_glpk_lflags;
+fi
+
+
+
+# Check whether --with-glpk-cflags was given.
+if test ${with_glpk_cflags+y}
+then :
+  withval=$with_glpk_cflags;
+fi
+
+
+
+
+
+
+
+
+
+
+
+
+  coin_has_glpk=requested
+
+  glpk_lflags=
+  glpk_cflags=
+  glpk_data=
+  glpk_pcfiles="coinglpk"
+
+
+  withval="$with_glpk"
+  if test -n "$withval" ; then
+    case "$withval" in
+      no )
+        coin_has_glpk=skipping
+        glpk_failmode='command line'
+        ;;
+      yes )
+        coin_has_glpk=requested
+        glpk_failmode=''
+        ;;
+      build )
+        coin_has_glpk=requested
+        glpk_build=yes
+        glpk_failmode=''
+        ;;
+      * )
+        coin_has_glpk=requested
+        glpk_failmode=''
+        glpk_lflags="$withval"
+        glpk_pcfiles=''
+        ;;
+    esac
+  else
+    if test -n "$with_glpk_lflags" ||
+       test -n "$with_glpk_cflags" ||
+       test -n "$with_glpk_data" ; then
+      coin_has_glpk=requested
+      glpk_failmode=''
+      glpk_pcfiles=''
+    fi
+  fi
+
+
+  if test "$coin_has_glpk" != skipping ; then
+       withval="$with_glpk_lflags"
+       if test -n "$withval" ; then
+         case "$withval" in
+           build | no | yes )
+             as_fn_error $? "\"$withval\" is not useful here; please specify link flags appropriate for your environment." "$LINENO" 5
+             ;;
+           * )
+             coin_has_glpk=yes
+             glpk_lflags="$withval"
+             glpk_pcfiles=''
+             ;;
+         esac
+       fi
+
+       withval="$with_glpk_cflags"
+       if test -n "$withval" ; then
+         case "$withval" in
+           build | no | yes )
+             as_fn_error $? "\"$withval\" is not useful here; please specify compile flags appropriate for your environment." "$LINENO" 5
+             ;;
+           * )
+             coin_has_glpk=yes
+             glpk_cflags="$withval"
+             glpk_pcfiles=''
+             ;;
+         esac
+       fi
+     fi
+
+
+
+
+
+  if test $coin_has_glpk = requested ; then
+    if test -n "$PKG_CONFIG" ; then
+      if test x"$glpk_build" = xyes ; then
+        pcfile="coin$glpk_pcfiles"
+
+
+
+  if test -n "$PKG_CONFIG" ; then
+    if PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --exists "$pcfile" ; then
+      GLPK_VERSIONS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --modversion "$pcfile" 2>/dev/null | tr '\n' ' '`
+      coin_has_glpk=yes
+    else
+      GLPK_PKG_ERRORS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG $pkg_short_errors --errors-to-stdout --print-errors "$pcfile"`
+      coin_has_glpk=no
+    fi
+  else
+    as_fn_error $? "\"Cannot check for existence of module glpk without pkgconf\"" "$LINENO" 5
+  fi
+
+      fi
+      if ! test $coin_has_glpk = yes ; then
+        pcfile="$glpk_pcfiles"
+
+
+
+  if test -n "$PKG_CONFIG" ; then
+    if PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --exists "$pcfile" ; then
+      GLPK_VERSIONS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --modversion "$pcfile" 2>/dev/null | tr '\n' ' '`
+      coin_has_glpk=yes
+    else
+      GLPK_PKG_ERRORS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG $pkg_short_errors --errors-to-stdout --print-errors "$pcfile"`
+      coin_has_glpk=no
+    fi
+  else
+    as_fn_error $? "\"Cannot check for existence of module glpk without pkgconf\"" "$LINENO" 5
+  fi
+
+      fi
+      if test $coin_has_glpk = yes ; then
+        glpk_data=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --variable=datadir "$pcfile" 2>/dev/null`
+        glpk_pcfiles="$pcfile"
+      fi
+    else
+      { printf "%s\n" "$as_me:${as_lineno-$LINENO}: WARNING: Check for glpk via pkg-config could not be performed as there is no pkg-config available. Consider installing pkg-config or provide appropriate values for --with-glpk-lflags and --with-glpk-cflags." >&5
+printf "%s\n" "$as_me: WARNING: Check for glpk via pkg-config could not be performed as there is no pkg-config available. Consider installing pkg-config or provide appropriate values for --with-glpk-lflags and --with-glpk-cflags." >&2;}
+      coin_has_glpk=no
+    fi
+  fi
+
+
+  if test "$BUILDTOOLS_DEBUG" = 1 ; then
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: FIND_PRIM_PKG result for glpk: \"$coin_has_glpk\"" >&5
+printf "%s\n" "$as_me: FIND_PRIM_PKG result for glpk: \"$coin_has_glpk\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: Collected values for package 'glpk'" >&5
+printf "%s\n" "$as_me: Collected values for package 'glpk'" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: glpk_lflags is \"$glpk_lflags\"" >&5
+printf "%s\n" "$as_me: glpk_lflags is \"$glpk_lflags\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: glpk_cflags is \"$glpk_cflags\"" >&5
+printf "%s\n" "$as_me: glpk_cflags is \"$glpk_cflags\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: glpk_data is \"$glpk_data\"" >&5
+printf "%s\n" "$as_me: glpk_data is \"$glpk_data\"" >&6;}
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: glpk_pcfiles is \"$glpk_pcfiles\"" >&5
+printf "%s\n" "$as_me: glpk_pcfiles is \"$glpk_pcfiles\"" >&6;}
+  fi
+
+
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $coin_has_glpk" >&5
+printf "%s\n" "$coin_has_glpk" >&6; }
+  else
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $coin_has_glpk (COIN_SKIP_PROJECTS)" >&5
+printf "%s\n" "$coin_has_glpk (COIN_SKIP_PROJECTS)" >&6; }
+  fi
+
+
+  if test "$coin_has_glpk" != yes ; then
+    coin_has_glpk=no
+  fi
+
+
+   if test $coin_has_glpk = yes; then
+  COIN_HAS_GLPK_TRUE=
+  COIN_HAS_GLPK_FALSE='#'
+else
+  COIN_HAS_GLPK_TRUE='#'
+  COIN_HAS_GLPK_FALSE=
+fi
+
+
+
+  if test $coin_has_glpk = yes ; then
+
+printf "%s\n" "#define CBC_HAS_GLPK 1" >>confdefs.h
+
+    CBCLIB_PCFILES="$glpk_pcfiles $CBCLIB_PCFILES"
+       CBCLIB_LFLAGS="$glpk_lflags $CBCLIB_LFLAGS"
+       CBCLIB_CFLAGS="$glpk_cflags $CBCLIB_CFLAGS"
+
+
+
+  fi
+
+
 # Nauty library (for symmetry detection).
 
 
@@ -24311,6 +24573,10 @@ Usually this means the macro was only invoked conditionally." "$LINENO" 5
 fi
 if test -z "${COIN_HAS_ASL_TRUE}" && test -z "${COIN_HAS_ASL_FALSE}"; then
   as_fn_error $? "conditional \"COIN_HAS_ASL\" was never defined.
+Usually this means the macro was only invoked conditionally." "$LINENO" 5
+fi
+if test -z "${COIN_HAS_GLPK_TRUE}" && test -z "${COIN_HAS_GLPK_FALSE}"; then
+  as_fn_error $? "conditional \"COIN_HAS_GLPK\" was never defined.
 Usually this means the macro was only invoked conditionally." "$LINENO" 5
 fi
 if test -z "${COIN_HAS_NAUTY_TRUE}" && test -z "${COIN_HAS_NAUTY_FALSE}"; then

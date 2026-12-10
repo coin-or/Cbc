@@ -21,7 +21,7 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
-	setparam-override-test$(EXEEXT)
+	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT)
 
 test: $(QUICK_TESTS)
 	@for t in $(QUICK_TESTS); do \
@@ -71,7 +71,7 @@ sanity-test: cbc_validate_sol$(EXEEXT)
 
 noinst_PROGRAMS = cbc_validate_sol mip-c-solve mip-debug-cuts lp-relaxation-test \
 	lazy-constraint-test mipstart-test coefstr-test rowred-test row-activity-test final-bound-test progress-callback-test \
-	cbcmain1-test setparam-override-test \
+	cbcmain1-test setparam-override-test capi-io-test \
 	bkclique-bench clqext-bench zerohalf-bench probing-bench gomory-bench \
 	lagomory-bench landp-bench \
 	twomir-bench mir2-bench impclique-explore impclique-bench impclique-vs-clique-bench \
@@ -94,6 +94,13 @@ final_bound_test_LDADD = ../src/libCbc.la
 setparam_override_test_SOURCES = setparam-override-test.cpp
 
 setparam_override_test_LDADD = ../src/libCbc.la
+
+# capi-io-test: the C interface on a model with nothing loaded (an abandoned
+# status, not a crash) and Cbc_readMps("name") reading the file that
+# Cbc_writeMps("name") wrote.
+capi_io_test_SOURCES = capi-io-test.cpp
+
+capi_io_test_LDADD = ../src/libCbc.la
 
 progress_callback_test_SOURCES = progress-callback-test.cpp
 

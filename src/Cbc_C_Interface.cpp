@@ -1394,7 +1394,24 @@ int CBC_LINKAGE
 Cbc_readMps(Cbc_Model *model, const char *filename)
 {
   OsiClpSolverInterface *solver = model->solver_;
-  int status = solver->readMps(filename, true, false);
+  // Cbc_writeMps(model, "name") writes name.mps (name.mps.gz with zlib), and
+  // the 2.10 reader added ".mps" too. So if "name" itself can't be read and
+  // has no extension, read name.mps (or .gz/.bz2) instead.
+  std::string fileName(filename ? filename : "");
+  {
+    std::string asGiven(fileName);
+    const size_t slash = fileName.find_last_of("/\\");
+    const size_t dot = fileName.find_last_of('.');
+    const bool hasExtension = dot != std::string::npos
+      && (slash == std::string::npos || dot > slash);
+    if (!fileName.empty() && fileName != "-" && fileName != "stdin"
+      && !hasExtension && !fileCoinReadable(asGiven)) {
+      std::string withExtension = fileName + ".mps";
+      if (fileCoinReadable(withExtension))
+        fileName = withExtension;
+    }
+  }
+  int status = solver->readMps(fileName.c_str(), true, false);
   if ((status>0)&&(model->int_param[INT_PARAM_LOG_LEVEL] > 0)) {
     fflush(stdout); fflush(stderr);
     fprintf(stderr, "%d errors occurred while reading MPS.\n", status);
@@ -2534,6 +2551,19 @@ Cbc_solveLinearProgram(Cbc_Model *model)
 
   model->lastOptimization = ContinuousOptimization;
 
+  // Nothing loaded at all (no rows, no columns, no matrix): the LP code
+  // below assumes a matrix and crashed here. Report an abandoned solve
+  // instead, so that the status queries still answer.
+  if (!solver->getNumCols() && !solver->getNumRows() && !clps->matrix()) {
+    if (model->int_param[INT_PARAM_LOG_LEVEL] > 0) {
+      fflush(stdout);
+      fprintf(stderr, "No problem loaded, nothing to solve.\n");
+      fflush(stderr);
+    }
+    clps->setProblemStatus(4);
+    return -1;
+  }
+
   // Dual pivot algorithm choice: applies whether we warm-start (resolve())
   // or cold-start below.
   Cbc_applyDualPivot(model, clps);
@@ -2859,6 +2889,8 @@ Cbc_solve(Cbc_Model *model)
       (model->solver_->getNumIntegers() + model->nSos) == 0) {
     int res = Cbc_solveLinearProgram(model);
 
+    if (res < 0)
+      return 2; // abandoned: nothing loaded, or the LP settings were rejected
     if (res == 1)
       return 1;
     if (res == 2 || res == 3)

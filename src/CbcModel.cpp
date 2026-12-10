@@ -17343,6 +17343,56 @@ void CbcModel::recordPreSearchIncumbent(double objective, const char *source)
   }
 }
 
+namespace {
+// The integer column farthest from an integer value at the solver's current
+// solution, or -1 if every integer column is exactly integral; away is its
+// distance. Used by chooseBranch() for #543.
+int largestIntegerAway(const CbcModel *model, double &away)
+{
+  const double *solution = model->solver()->getColSolution();
+  const int *integerVariable = model->integerVariable();
+  int best = -1;
+  away = 0.0;
+  for (int i = 0; i < model->numberIntegers(); i++) {
+    const int iColumn = integerVariable[i];
+    const double value = solution[iColumn];
+    const double distance = fabs(value - floor(value + 0.5));
+    if (distance > away) {
+      away = distance;
+      best = iColumn;
+    }
+  }
+  return best;
+}
+
+// The largest row violation at the solver's current solution once the integer
+// columns are rounded (continuous columns as they are). Used by chooseBranch()
+// for #543.
+double roundedRowViolation(const CbcModel *model)
+{
+  const OsiSolverInterface *solver = model->solver();
+  const int numberRows = solver->getNumRows();
+  const int numberColumns = solver->getNumCols();
+  std::vector< double > x(solver->getColSolution(),
+    solver->getColSolution() + numberColumns);
+  const int *integerVariable = model->integerVariable();
+  for (int i = 0; i < model->numberIntegers(); i++) {
+    const int iColumn = integerVariable[i];
+    x[iColumn] = floor(x[iColumn] + 0.5);
+  }
+  std::vector< double > activity(numberRows, 0.0);
+  solver->getMatrixByCol()->times(x.data(), activity.data());
+  const double *rowLower = solver->getRowLower();
+  const double *rowUpper = solver->getRowUpper();
+  double worst = 0.0;
+  for (int iRow = 0; iRow < numberRows; iRow++) {
+    worst = std::max(worst, activity[iRow] - rowUpper[iRow]);
+    worst = std::max(worst, rowLower[iRow] - activity[iRow]);
+  }
+  return worst;
+}
+} // namespace
+
 /* Encapsulates choosing a variable -
    anyAction: -2 infeasible
               -1 round again
@@ -17414,6 +17464,8 @@ int CbcModel::chooseBranch(CbcNode *&newNode, int numberPassesLeft,
   currentNode_ = newNode; // so can be used elsewhere
   // Remember number of rows to restore at the end of the loop
   int saveNumberRows = solver_->getNumRows();
+  // Integer tolerance to restore if it was lowered (see #543 below)
+  double saveIntegerTolerance = -1.0;
   /*
       Enough preparation. Get down to the business of choosing a branching
       variable.
@@ -17600,6 +17652,56 @@ int CbcModel::chooseBranch(CbcNode *&newNode, int numberPassesLeft,
         numberUpdateItems_ = 0;
       }
     }
+    /*
+      #543, #478: no integer is fractional beyond the integer tolerance, but
+      the point with the integers rounded can still be infeasible (with big
+      coefficients a fractionality of 1e-7 is a large row violation).
+      setBestSolution() then rejects it, and the node used to be dropped as
+      if it were infeasible, without branching. Branch instead on the integer
+      farthest from an integer value: choose again, once, with the tolerance
+      below its distance.
+
+      Only when rounding visibly breaks a row (by more than the primal
+      tolerance, continuous values as they are) is checkSolution() asked.
+      It re-solves continuousSolver_, so calling it for every such node
+      would change later searches even where nothing is wrong.
+    */
+    if (anyAction >= 0 && feasible && saveIntegerTolerance < 0.0
+      && !newNode->branchingObject() && newNode->numberUnsatisfied() == 0
+      && !(solverCharacteristics_ && solverCharacteristics_->solutionAddsCuts())) {
+      double away = 0.0;
+      const int iColumn = largestIntegerAway(this, away);
+      bool roundedInfeasible = false;
+      double primalTolerance = 1.0e-7;
+      solver_->getDblParam(OsiPrimalTolerance, primalTolerance);
+      if (iColumn >= 0 && continuousSolver_
+        && roundedRowViolation(this) > primalTolerance) {
+        // Rounding visibly breaks a row. Ask checkSolution(), as
+        // setBestSolution() will: it fixes the integers at their rounded
+        // values and solves again, unscaled.
+        double *candidate = CoinCopyOfArray(solver_->getColSolution(),
+          solver_->getNumCols());
+        double cutoff = getCutoff();
+        if (cutoff < 1.0e30)
+          cutoff = std::min(cutoff, bestObjective_);
+        roundedInfeasible = checkSolution(cutoff, candidate, 0,
+                              newNode->objectiveValue())
+          >= 1.0e50;
+        delete[] candidate;
+      }
+      if (roundedInfeasible) {
+        if (handler_->logLevel() > 1) {
+          char line[200];
+          sprintf(line, "Integer solution infeasible once rounded - branching on"
+                        " column %d (%.15g)", iColumn,
+            solver_->getColSolution()[iColumn]);
+          handler_->message(CBC_FPUMP2, messages_) << line << CoinMessageEol;
+        }
+        saveIntegerTolerance = dblParam_[CbcIntegerTolerance];
+        dblParam_[CbcIntegerTolerance] = 0.5 * away;
+        anyAction = -1;
+      }
+    }
     if (solverCharacteristics_ && solverCharacteristics_->solverType() > 2 && // we are in some OA based bab
       feasible && (newNode->numberUnsatisfied() == 0) // solution has become integer feasible during strong branching
     ) {
@@ -17682,6 +17784,8 @@ int CbcModel::chooseBranch(CbcNode *&newNode, int numberPassesLeft,
       }
     }
   }
+  if (saveIntegerTolerance >= 0.0)
+    dblParam_[CbcIntegerTolerance] = saveIntegerTolerance;
   // A candidate has been found; restore the subproblem.
   if (saveNumberRows < solver_->getNumRows()) {
     // delete rows - but leave solution

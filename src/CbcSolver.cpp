@@ -6659,6 +6659,15 @@ void CbcSolver::writeSolution(int cbcParamCode,
         return;
       }
       append = true;
+    } else if ((cbcParamCode == CbcParam::WRITESOL
+                 || cbcParamCode == CbcParam::WRITENEXTSOL)
+      && (fileName == "stdout" || fileName == "stderr")) {
+      // As in 2.10: "stdout" and "stderr" print the solution instead of
+      // writing a file of that name. (2.10 also took "-", but here the
+      // parser takes a "-" field as "switch to line mode", so it never
+      // arrives.) The saved file name is left alone, so that a later
+      // "append" still means that file.
+      fp = (fileName == "stderr") ? stderr : stdout;
     } else if (cbcParamCode == CbcParam::WRITESOL) {
       CoinParamUtils::processFile(fileName,
         parameters_[CbcParam::DIRECTORY]->dirName());
@@ -6684,7 +6693,9 @@ void CbcSolver::writeSolution(int cbcParamCode,
         parameters_[CbcParam::GMPLSOLFILE]->setFileName(fileName);
       }
     }
-    if (!append) {
+    if (fp) {
+      // stdout or stderr
+    } else if (!append) {
       fp = fopen(fileName.c_str(), "w");
     } else {
       fp = fopen(fileName.c_str(), "a");
@@ -7159,7 +7170,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
       }
       fprintf(fp, "\n");
     }
-    if (fp != stdout)
+    if (fp != stdout && fp != stderr)
       fclose(fp);
     delete[] which;
     delete[] valueIncrease;
@@ -7448,7 +7459,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
       }
     }
   }
-  if (fp != stdout)
+  if (fp != stdout && fp != stderr)
     fclose(fp);
   if (masks) {
     delete[] maskStarts;

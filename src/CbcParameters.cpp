@@ -1600,7 +1600,8 @@ void CbcParameters::addCbcSolverActionParams()
     "writeS!olution", "writes solution to file (or stdout)",
     "This will write a primitive solution file to the file set by "
     "'solFile'. The amount of output can be varied using "
-    "'printingOptions' or 'printMask'.",
+    "'printingOptions' or 'printMask'. The file name 'stdout' "
+    "prints the solution instead, and 'stderr' prints it to standard error.",
     CoinParam::displayPriorityHigh);
 
   parameters_[CbcParam::WRITESTATS]->setup(
@@ -1686,7 +1687,8 @@ void CbcParameters::addCbcSolverActionParams()
                  "writeSolution).",
     "This will write a primitive solution file to the file set by "
     "'solFile'. The amount of output can be varied using "
-    "'printingOptions' or 'printMask'.",
+    "'printingOptions' or 'printMask'. The file name 'stdout' "
+    "prints the solution instead, and 'stderr' prints it to standard error.",
     CoinParam::displayPriorityHigh);
 
   parameters_[CbcParam::WRITESOLBINARY]->setup(

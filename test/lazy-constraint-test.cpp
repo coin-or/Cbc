@@ -80,6 +80,14 @@
  *      binaries under x + y <= 1.5 leave a fractional vector (x = y = 0.75) and
  *      a strictly loose relaxation, exposing both. The published point is
  *      checked, not just the objective.
+ *  12. The mini branch and bound. On small models Cbc explores subtrees
+ *      inside Clp (depthMiniBab auto), where the at-solution generators never
+ *      run: an integer point that a lazy constraint cuts off becomes the
+ *      subtree's incumbent and the rest of the subtree is pruned against it.
+ *      The model (from #618: minimize eta, sum x = 2 over n binaries, lazy
+ *      eta >= sum of x_i/(i+1) over the x at 1, separated only at integer
+ *      points) used to come out "optimal" above its true optimum
+ *      1/(n-1) + 1/n.
  *
  * Usage: lazy-constraint-test [--help]
  * Exit code: 0 = all checks passed, 1 = one or more checks failed.
@@ -722,6 +730,79 @@ void testCutCallbackAtSolution(const Tsp &t)
   Cbc_deleteModel(m);
 }
 
+/* ── Test 12: lazy constraints and the mini branch and bound ─────────── */
+
+/* Lazy eta >= sum_{i: x_i = 1} x_i/(i+1), separated only at integer points
+ * (as a lazy-constraint callback in python-mip does in #618). Columns are
+ * found by name: "eta" and "x<i>". */
+void etaCutCallback(void *osiSolver, void *osiCuts, void *appData,
+  int /*level*/, int /*pass*/)
+{
+  const int n = *static_cast<int *>(appData);
+  const int ncols = Osi_getNumCols(osiSolver);
+  const double *x = Osi_getColSolution(osiSolver);
+  int etaCol = -1;
+  std::vector<int> xCol(n, -1);
+  for (int c = 0; c < ncols; ++c) {
+    char nm[64] = "";
+    Osi_getColName(osiSolver, c, nm, sizeof(nm));
+    int i = -1;
+    if (!strcmp(nm, "eta"))
+      etaCol = c;
+    else if (sscanf(nm, "x%d", &i) == 1 && i >= 0 && i < n)
+      xCol[i] = c;
+  }
+  if (etaCol < 0)
+    return;
+  std::vector<int> idx(1, etaCol);
+  std::vector<double> coef(1, 1.0);
+  double slack = x[etaCol];
+  for (int i = 0; i < n; ++i) {
+    if (xCol[i] < 0)
+      return;
+    const double v = x[xCol[i]];
+    if (v > 1.0e-6 && v < 1.0 - 1.0e-6)
+      return; /* only separate on integer solutions */
+    if (v > 0.5) {
+      idx.push_back(xCol[i]);
+      coef.push_back(-1.0 / (i + 1));
+      slack -= 1.0 / (i + 1);
+    }
+  }
+  if (slack < -1.0e-7)
+    OsiCuts_addGlobalRowCut(osiCuts, static_cast<int>(idx.size()), &idx[0],
+      &coef[0], 'G', 0.0);
+}
+
+void testLazyWithMiniBab(int n)
+{
+  printf("\n=== Test 12: lazy callback with the mini branch and bound — n=%d ===\n", n);
+  Cbc_Model *m = Cbc_newModel();
+  Cbc_setLogLevel(m, 0);
+  Cbc_addCol(m, "eta", 0.0, 1.0e30, 1.0, 0, 0, NULL, NULL);
+  std::vector<int> cols(n);
+  std::vector<double> ones(n, 1.0);
+  for (int i = 0; i < n; ++i) {
+    char nm[32];
+    snprintf(nm, sizeof(nm), "x%d", i);
+    Cbc_addCol(m, nm, 0.0, 1.0, 0.0, 1, 0, NULL, NULL);
+    cols[i] = i + 1;
+  }
+  Cbc_addRow(m, "card", n, &cols[0], &ones[0], 'E', 2.0);
+  Cbc_addCutCallback(m, etaCutCallback, "lazy-eta", &n, 1, 1);
+  Cbc_setParameter(m, "ratioGap", "0");
+  Cbc_setParameter(m, "allowableGap", "0");
+  Cbc_solve(m);
+  const std::string label = "n=" + std::to_string(n);
+  check(Cbc_isProvenOptimal(m) != 0, label + ": proven optimal");
+  checkClose(Cbc_getObjValue(m), 1.0 / (n - 1) + 1.0 / n, 1.0e-7,
+    label + ": objective is the true optimum");
+  const double *x = Cbc_getColSolution(m);
+  check(x[n - 1] > 0.5 && x[n] > 0.5,
+    label + ": the last two variables are chosen");
+  Cbc_deleteModel(m);
+}
+
 /* ── Test 8: the iterative LP cut loop ────────────────────────────────── */
 
 void testLpCutLoop(const Tsp &t)
@@ -1179,7 +1260,9 @@ int main(int argc, char **argv)
         "     maximize models whose leftover vector is fractional and whose\n"
         "     relaxation is strictly loose, where the first failure turns a\n"
         "     solved model into a proven-infeasible one and the second publishes\n"
-        "     the root LP relaxation as if it were the optimum.\n"
+        "     the root LP relaxation as if it were the optimum;\n"
+        " 12. lazy constraints from a callback when small subtrees are searched\n"
+        "     inside Clp (the mini branch and bound), on the model from #618.\n"
         "\n"
         "Exit code: 0 = all checks passed, 1 = one or more checks failed.\n");
       return 0;
@@ -1222,6 +1305,9 @@ int main(int argc, char **argv)
   testSolutionPool(t8);
 
   testScreenReadsCandidate();
+
+  testLazyWithMiniBab(100);
+  testLazyWithMiniBab(105);
 
   printf("\n=== Summary ===\n");
   if (g_failures == 0) {

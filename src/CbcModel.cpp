@@ -2842,8 +2842,13 @@ void CbcModel::branchAndBound(int doStatistics)
       Assuming it recognises the problem, when called upon it will check a cut
      to see if it cuts off the optimal answer.
     */
-  // If debugger exists set specialOptions_ bit
-  if (solver_->getRowCutDebuggerAlways()) {
+  // If debugger exists set specialOptions_ bit - but not in a heuristic's
+  // sub-model (parentModel_ is set only there, by
+  // CbcHeuristic::smallBranchAndBound(), which switches the bit off). Its
+  // solver still carries the debugger, but it solves a different,
+  // preprocessed problem, of which the debugger's solution need not be a
+  // solution, so every check against it would be a false alarm.
+  if (solver_->getRowCutDebuggerAlways() && !parentModel_) {
     specialOptions_ |= 1;
   }
 
@@ -8921,8 +8926,13 @@ int CbcModel::reducedCostFix()
   // gated behind CHECK_KNOWN_SOLUTION, so it fires in both --opt and --debug
   // builds -- reduced-cost fixing here changes column bounds directly
   // (never goes through applyRowCuts()/invalidCut()), so nothing else in the
-  // row-cut-debugger infrastructure otherwise checks it.
-  const OsiRowCutDebugger *rcFixDebugger = solver_->getRowCutDebuggerAlways();
+  // row-cut-debugger infrastructure otherwise checks it. Only if
+  // specialOptions_ bit 1 says the debugger's solution belongs to this
+  // model's problem (it doesn't in a heuristic's sub-model, see
+  // branchAndBound()).
+  const OsiRowCutDebugger *rcFixDebugger = (specialOptions_ & 1) != 0
+    ? solver_->getRowCutDebuggerAlways()
+    : nullptr;
   const double *rcFixOptSol = nullptr;
   if (rcFixDebugger) {
     // getRowCutDebugger() would silently return NULL whenever

@@ -12780,6 +12780,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           // switch) share the same underlying lpSolver field; PERTVALUE always
           // wins since it is the more specific numeric control.
           lpSolver->setPerturbation(iValue);
+        } else if (clpParamCode == ClpParam::MORESPECIALOPTIONS) {
+          // As in 2.10, give the option to the LP solver now: the root LP
+          // is solved on it. The bits are added to those already set rather
+          // than replacing them, since Cbc sets some itself. Bit 1 makes Clp
+          // stop as soon as presolve finds the problem infeasible, instead of
+          // solving it again without presolve to show why (#381).
+          lpSolver->setMoreSpecialOptions(lpSolver->moreSpecialOptions() | iValue);
         }
       } else if (cbcParam->type() == CoinParam::paramKwd) {
         if ((status = cbcParam->readValue(inputQueue, field, &message))) {

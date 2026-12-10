@@ -5823,8 +5823,12 @@ int CbcSolver::postprocess(
     statistics.sys_seconds = CoinSysTime();
     statistics.elapsed_seconds = CoinWallclockTime() - time1Elapsed;
     statistics.obj = babModel_->getObjValue();
-    statistics.continuous = babModel_->getContinuousObjective();
-    statistics.tighter = babModel_->rootObjectiveAfterCuts();
+    // getObjValue() and getBestPossibleObjValue() are in the model's own
+    // sense; the two root objectives are kept as for a minimisation.
+    const double objSense = babModel_->solver()->getObjSense();
+    statistics.bound = babModel_->getBestPossibleObjValue();
+    statistics.continuous = babModel_->getContinuousObjective() * objSense;
+    statistics.tighter = babModel_->rootObjectiveAfterCuts() * objSense;
     statistics.nodes = babModel_->getNodeCount();
     statistics.iterations = babModel_->getIterationCount();
     statistics.result = statusName[iStat] + minor[iStat2];

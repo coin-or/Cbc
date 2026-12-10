@@ -895,7 +895,7 @@ private:
     ampl_info *info,
     int &truncateColumns, int &truncateRows,
     bool &redoSOS, double *&truncatedRhsLower, double *&truncatedRhsUpper,
-    int *&newPriorities, bool integersOK, int numberOriginalColumns,
+    int *&newPriorities, bool &integersOK, int numberOriginalColumns,
     CbcPreprocHandler *&preprocHandler, double &preprocStart);
 
   /** Run postprocessing after branch-and-bound and report results.

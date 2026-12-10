@@ -1866,7 +1866,8 @@ void CbcSolver::applyReoptimizationOptions(OsiClpSolverInterface *targetSolver)
 // The caller is responsible for setting up any LP-progress message handler
 // on the ClpSimplex model before calling this function.
 // Reoptimization settings are installed after the initial LP has finished.
-int CbcSolver::applyLpMethod(OsiClpSolverInterface *targetSolver, int forcedMethod)
+int CbcSolver::applyLpMethod(OsiClpSolverInterface *targetSolver, int forcedMethod,
+  bool inBranchAndBound)
 {
   OsiSolverInterface *solver = targetSolver ? static_cast< OsiSolverInterface * >(targetSolver) : model_.solver();
 #ifndef CBC_OTHER_SOLVER
@@ -2221,8 +2222,21 @@ int CbcSolver::applyLpMethod(OsiClpSolverInterface *targetSolver, int forcedMeth
 
   if (model2 != clp && model_.getMaximumSeconds() < 1.0e8)
     applyClpTimeLimit(model_, model2);
-  // say in Cbc
-  model2->setSpecialOptions(model2->specialOptions() | COIN_CBC_USING_CLP);
+  // Say in Cbc, but only for the root LP of branch and bound. With
+  // COIN_CBC_USING_CLP, the dual simplex method accepts a solution that is
+  // feasible only for its artificial bounds, so an LP command would report an
+  // unbounded LP as optimal (objective at the artificial bound, such as
+  // -4e10). 2.10 also set it only in branch and bound. Otherwise clear it, in
+  // case an earlier branch and bound left it on this model.
+  const auto markInCbc = [inBranchAndBound](ClpSimplex *model) {
+    if (inBranchAndBound)
+      model->setSpecialOptions(model->specialOptions() | COIN_CBC_USING_CLP);
+    else
+      model->setSpecialOptions(model->specialOptions() & ~COIN_CBC_USING_CLP);
+  };
+  markInCbc(model2);
+  if (!inBranchAndBound && model2 != clp)
+    markInCbc(clp);
   solveOptions.setUnscaledPostsolve(true);
   // Barrier on one formulation can fail in the Cholesky setup (factor too
   // large); retry once on the other formulation (primal <-> dual) before
@@ -2264,7 +2278,7 @@ int CbcSolver::applyLpMethod(OsiClpSolverInterface *targetSolver, int forcedMeth
     solveOptions.setSpecialOption(4, solveOptions.getSpecialOption(4) & ~8192);
     if (model2 != clp && model_.getMaximumSeconds() < 1.0e8)
       applyClpTimeLimit(model_, model2);
-    model2->setSpecialOptions(model2->specialOptions() | COIN_CBC_USING_CLP);
+    markInCbc(model2);
     model2->initialSolve(solveOptions);
     if (model2 != clp)
       clearClpTimeLimits(model2);
@@ -6302,7 +6316,7 @@ int CbcSolver::solveInitialLp(
   // infeasibility, if any, already handled) by babPreRootLPStrenghtening()
   // before babSetupAndRootLp()/solveInitialLp() are even reached. So
   // applyLpMethod() can no longer report infeasibility here.
-  applyLpMethod();
+  applyLpMethod(nullptr, -1, true);
 #endif
   // NOTE: clique strengthening "before" and the actual LP solve are already
   // performed inside applyLpMethod() (steps 2 and 5) above — this used to be

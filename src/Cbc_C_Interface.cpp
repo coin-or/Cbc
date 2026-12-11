@@ -1421,6 +1421,42 @@ Cbc_readMps(Cbc_Model *model, const char *filename)
   return status;
 }
 
+// SOS added with Cbc_addSOS are not stored in the solver, so its file
+// writers would skip them: temporarily appends them to the solver's sets
+// and returns a copy of the original sets, to be restored after writing
+static CoinSet *Cbc_appendSOSToSolver(Cbc_Model *model, int *prevNumberSOS)
+{
+  OsiClpSolverInterface *solver = model->solver_;
+  *prevNumberSOS = solver->numberSOS();
+  if (model->nSos == 0)
+    return NULL;
+
+  CoinSet *prevSets = NULL;
+  if (*prevNumberSOS)
+    prevSets = new CoinSet[*prevNumberSOS];
+  CoinSet *sets = new CoinSet[*prevNumberSOS + model->nSos];
+  for ( int i=0 ; i<*prevNumberSOS ; ++i ) {
+    prevSets[i] = solver->setInfo()[i];
+    sets[i] = solver->setInfo()[i];
+  }
+  for ( int i=0 ; i<model->nSos ; ++i ) {
+    const int start = model->sosRowStart[i];
+    sets[*prevNumberSOS+i] = CoinSosSet(model->sosRowStart[i+1]-start,
+        model->sosEl+start, model->sosElWeight+start, model->sosType[i]);
+  }
+  solver->replaceSetInfo(*prevNumberSOS + model->nSos, sets);
+
+  return prevSets;
+}
+
+static void Cbc_restoreSolverSOS(Cbc_Model *model, int prevNumberSOS, CoinSet *prevSets)
+{
+  if (model->nSos == 0)
+    return;
+
+  model->solver_->replaceSetInfo(prevNumberSOS, prevSets);
+}
+
 /** Writes an MPS file
  *
  * @param model problem object
@@ -1431,7 +1467,10 @@ Cbc_writeMps(Cbc_Model *model, const char *filename)
 {
   Cbc_flush(model);
 
+  int prevNumberSOS;
+  CoinSet *prevSets = Cbc_appendSOSToSolver(model, &prevNumberSOS);
   model->solver_->writeMps(filename, "mps", Cbc_getObjSense(model));
+  Cbc_restoreSolverSOS(model, prevNumberSOS, prevSets);
 }
 
 int CBC_LINKAGE Cbc_readBasis(Cbc_Model *model, const char *filename) {
@@ -1470,7 +1509,10 @@ Cbc_writeLp(Cbc_Model *model, const char *filename)
       *s = '\0';
   }
 
+  int prevNumberSOS;
+  CoinSet *prevSets = Cbc_appendSOSToSolver(model, &prevNumberSOS);
   model->solver_->writeLp(outFile);
+  Cbc_restoreSolverSOS(model, prevNumberSOS, prevSets);
 }
 
 /** Reads an LP file

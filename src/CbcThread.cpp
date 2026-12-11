@@ -20,6 +20,7 @@
 #include "OsiSolverInterface.hpp"
 #include "OsiRowCutDebugger.hpp"
 #include "CbcThread.hpp"
+#include "CglKnapsackCover.hpp"
 #include "CbcTree.hpp"
 #include "CbcHeuristic.hpp"
 #include "CbcCutGenerator.hpp"
@@ -1717,6 +1718,10 @@ void CbcModel::moveToModel(CbcModel *baseModel, int mode)
       generator->incrementNumberCutsInTotal(generator2->numberCutsInTotal());
       generator->incrementNumberCutsActive(generator2->numberCutsActive());
       generator->incrementTimeInCutGenerator(generator2->timeInCutGenerator());
+      CglKnapsackCover *knapsack = dynamic_cast< CglKnapsackCover * >(generator->generator());
+      const CglKnapsackCover *knapsack2 = dynamic_cast< const CglKnapsackCover * >(generator2->generator());
+      if (knapsack && knapsack2 && knapsack != knapsack2)
+        knapsack->addConflictStatistics(*knapsack2);
     }
     if (parallelMode() >= 0)
       nodeCompare_ = NULL;

@@ -62,6 +62,7 @@ extern int gomory_try;
 #include <cassert>
 #include <cfloat>
 #include <cmath>
+#include <cstdio>
 // include Presolve from Clp
 #include "ClpDualRowDantzig.hpp"
 #include "ClpNode.hpp"
@@ -4349,6 +4350,35 @@ void CbcModel::branchAndBound(int doStatistics)
   bool resolved = false;
   CbcNode *newNode = nullptr;
   double rootObjectiveValue = solver_->getObjValue();
+  if (!parentModel_) {
+    const double threshold = getDblParam(CbcKnapsackConflictMinRootGain);
+    const double rootBound = rootObjectiveValue * solver_->getObjSenseInCbc();
+    const bool usableBounds = feasible && !maximumSecondsReached()
+      && std::isfinite(originalContinuousObjective_) && std::isfinite(rootBound)
+      && std::fabs(originalContinuousObjective_) < 1.0e50 && std::fabs(rootBound) < 1.0e50;
+    const double gain = rootBound - originalContinuousObjective_;
+    const bool disableConflict = threshold > 0.0 && usableBounds
+      && gain < threshold * std::max(1.0, std::fabs(originalContinuousObjective_));
+    for (int i = 0; i < numberCutGenerators_; ++i) {
+      CglKnapsackCover *knapsack = dynamic_cast< CglKnapsackCover * >(generator_[i]->generator());
+      if (knapsack) {
+        knapsack->setConflictTreeSuppressed(disableConflict);
+        if (threshold > 0.0 && knapsack->getConflictMode() && messageHandler()->logLevel() >= 1) {
+          if (usableBounds) {
+            char general[256];
+            std::snprintf(general, sizeof(general), "Knapsack conflict tree safeguard: initial %.12g, root %.12g, relative gain %.6g, threshold %.6g: %s",
+              originalContinuousObjective_, rootBound,
+              gain / std::max(1.0, std::fabs(originalContinuousObjective_)), threshold,
+              disableConflict ? "disabled" : "enabled");
+            messageHandler()->message(CBC_GENERAL, messages()) << general << CoinMessageEol;
+          } else {
+            messageHandler()->message(CBC_GENERAL, messages())
+              << "Knapsack conflict tree safeguard: root bound unavailable; left enabled" << CoinMessageEol;
+          }
+        }
+      }
+    }
+  }
   numberFixedAtRoot_ = 0;
   numberFixedNow_ = 0;
   // NOTE: cut generators used to have their timing() flag switched off here

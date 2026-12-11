@@ -9,6 +9,7 @@
 #include "CbcConfig.h"
 
 #include "CoinPragma.hpp"
+#include "CoinTime.hpp"
 
 #include "CbcCutGenerator.hpp"
 #include "CbcModel.hpp"
@@ -24,6 +25,7 @@
 #include "CglGomory.hpp"
 #include "CglImpliedClique.hpp"
 #include "CglKnapsackCover.hpp"
+#include "CglKnapsackCoverExperimental.hpp"
 #include "CglLandP.hpp"
 #include "CglMixedIntegerRounding2.hpp"
 #include "CglOddWheel.hpp"
@@ -75,6 +77,30 @@ CbcRootCutSettings resolveRootCutSettings(
 }
 
 namespace {
+class CbcKnapsackCoverWithExtraCuts : public CglKnapsackCover {
+public:
+  virtual CglCutGenerator *clone() const { return new CbcKnapsackCoverWithExtraCuts(*this); }
+  virtual void generateCuts(const OsiSolverInterface &si, OsiCuts &cuts, const CglTreeInfo info)
+  {
+    const double limit = getMaxSeconds();
+    const double start = limit > 0.0 ? CoinGetTimeOfDay() : 0.0;
+    CglKnapsackCover::generateCuts(si, cuts, info);
+    if (!info.inTree) {
+      const double remaining = limit > 0.0 ? limit - (CoinGetTimeOfDay() - start) : 0.0;
+      if (limit > 0.0 && remaining <= 0.0)
+        return;
+      CglKnapsackCoverExperimental extra;
+      extra.setMaxSeconds(remaining);
+      extra.setMaxRowSize(50);
+      extra.setMaxCuts(10000);
+      extra.setCoverMethod(CglKnapsackCoverExperimental::RatioGreedy);
+      extra.setLiftingMethod(CglKnapsackCoverExperimental::SouliAndGns);
+      extra.setSkipIntegralPoints(true);
+      extra.generateCuts(si, cuts, info);
+    }
+  }
+};
+
 // -cutSwitchOff key for each name a generator is registered under below.
 // The key is the option that enables it, minus "Cuts", in lower case.
 struct SwitchOffKey {
@@ -568,10 +594,19 @@ void installCutGenerators(
   }
 
   // --- Knapsack ---
+  babModel.setDblParam(CbcModel::CbcKnapsackConflictMinRootGain,
+    parameters[CbcParam::KNAPSACKCONFLICTMINROOTGAIN]->dblVal());
   int knapsackMode = parameters[CbcParam::KNAPSACKCUTS]->modeVal();
   if (knapsackMode) {
-    CglKnapsackCover knapsackGen;
-    babModel.addCutGenerator(&knapsackGen, translate[knapsackMode], "Knapsack");
+    CglKnapsackCover plainKnapsackGen;
+    CglKnapsackCover *knapsackGen = &plainKnapsackGen;
+    CbcKnapsackCoverWithExtraCuts extraKnapsackGen;
+    if (parameters[CbcParam::KNAPSACKEXTRACUTS]->modeVal()) {
+      knapsackGen = &extraKnapsackGen;
+    }
+    knapsackGen->setConflictMode(parameters[CbcParam::KNAPSACKCONFLICT]->modeVal());
+    knapsackGen->setConflictWeightTolerance(parameters[CbcParam::KNAPSACKCONFLICTTOL]->dblVal());
+    babModel.addCutGenerator(knapsackGen, translate[knapsackMode], "Knapsack");
     accuracyFlag[numberGenerators] = 1;
     switches[numberGenerators++] = -2;
   }

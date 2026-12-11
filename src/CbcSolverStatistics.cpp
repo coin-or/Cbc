@@ -163,6 +163,10 @@ bool CbcSolverStatistics::writeCsv(CbcParameters &parameters,
                << "postprocess_time";
   for (const std::string &gn : finalGenerators)
     headerStream << ',' << gn << "_cuts," << gn << "_time";
+  // appended after the generator columns so positional readers of the
+  // generator columns are unaffected
+  headerStream << ",KnapsackConflict_cuts,KnapsackConflict_rows,"
+               << "KnapsackConflict_grouped,KnapsackConflict_time";
   headerStream << ",runtime_options";
   const std::string headerLine = headerStream.str();
 
@@ -225,6 +229,9 @@ bool CbcSolverStatistics::writeCsv(CbcParameters &parameters,
     }
     dataStream << ',' << cuts << ',' << formatDouble(time, 2, std::ios_base::fixed);
   }
+  dataStream << ',' << knapconf_cuts << ',' << knapconf_rows << ','
+             << knapconf_grouped << ','
+             << formatDouble(knapconf_time, 6, std::ios_base::fixed);
   dataStream << ',' << runtimeOptions;
   const std::string newDataLine = dataStream.str();
 

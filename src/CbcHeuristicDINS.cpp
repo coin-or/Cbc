@@ -159,7 +159,11 @@ int CbcHeuristicDINS::solution(double &solutionValue,
 {
   int returnCode = 0;
   const double *bestSolution = model_->bestSolution();
-  if (!bestSolution)
+  // A solution passed in from outside this model (e.g. by the local tree
+  // search) gives a bestSolution with a solution count of 0. The kept
+  // solutions below would then never be set up, and numberIntegers_ would
+  // stay -1.
+  if (!bestSolution || !model_->getSolutionCount())
     return -2; // Cannot run — no incumbent solution yet
   numCouldRun_++;
 #ifdef HEURISTIC_INFORM

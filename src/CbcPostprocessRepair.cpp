@@ -19,8 +19,11 @@
 bool CbcPostprocessSolutionIsFeasible(
   OsiSolverInterface *saveSolver,
   OsiSolverInterface *originalSolver,
-  double tolerance)
+  double tolerance,
+  bool *onlyContinuousBounds)
 {
+  if (onlyContinuousBounds)
+    *onlyContinuousBounds = false;
   int nCols = originalSolver->getNumCols();
   if (saveSolver->getNumCols() < nCols)
     return false; // unexpected column-count mismatch: let the repair handle it
@@ -40,11 +43,64 @@ bool CbcPostprocessSolutionIsFeasible(
     const int rl = lengths[r];
     for (int k = 0; k < rl; k++)
       lhs += elements[s + k] * sol[indices[s + k]];
-    double infeas = std::max(rowLb[r] - lhs, lhs - rowUb[r]);
-    if (infeas > tolerance)
+    if (rowLb[r] - lhs > tolerance * std::max(1.0, fabs(rowLb[r]))
+      || lhs - rowUb[r] > tolerance * std::max(1.0, fabs(rowUb[r])))
       return false;
   }
+  // Column bounds, with the same relative tolerance
+  const double *colLb = originalSolver->getColLower();
+  const double *colUb = originalSolver->getColUpper();
+  bool continuousViolated = false;
+  for (int j = 0; j < nCols; j++) {
+    if (colLb[j] - sol[j] > tolerance * std::max(1.0, fabs(colLb[j]))
+      || sol[j] - colUb[j] > tolerance * std::max(1.0, fabs(colUb[j]))) {
+      if (originalSolver->isInteger(j))
+        return false;
+      continuousViolated = true;
+    }
+  }
+  if (continuousViolated) {
+    if (onlyContinuousBounds)
+      *onlyContinuousBounds = true;
+    return false;
+  }
   return true;
+}
+
+double CbcPostprocessSolutionViolation(
+  const double *sol,
+  OsiSolverInterface *originalSolver)
+{
+  int nCols = originalSolver->getNumCols();
+  const double *colLb = originalSolver->getColLower();
+  const double *colUb = originalSolver->getColUpper();
+  double worst = 0.0;
+  for (int j = 0; j < nCols; j++) {
+    if (sol[j] < colLb[j])
+      worst = std::max(worst, (colLb[j] - sol[j]) / std::max(1.0, fabs(colLb[j])));
+    else if (sol[j] > colUb[j])
+      worst = std::max(worst, (sol[j] - colUb[j]) / std::max(1.0, fabs(colUb[j])));
+  }
+  const CoinPackedMatrix *rowMtx = originalSolver->getMatrixByRow();
+  const double *rowLb = originalSolver->getRowLower();
+  const double *rowUb = originalSolver->getRowUpper();
+  int nRows = originalSolver->getNumRows();
+  const int *starts = rowMtx->getVectorStarts();
+  const int *lengths = rowMtx->getVectorLengths();
+  const int *indices = rowMtx->getIndices();
+  const double *elements = rowMtx->getElements();
+  for (int r = 0; r < nRows; r++) {
+    double lhs = 0.0;
+    const int s = starts[r];
+    const int rl = lengths[r];
+    for (int k = 0; k < rl; k++)
+      lhs += elements[s + k] * sol[indices[s + k]];
+    if (lhs < rowLb[r])
+      worst = std::max(worst, (rowLb[r] - lhs) / std::max(1.0, fabs(rowLb[r])));
+    else if (lhs > rowUb[r])
+      worst = std::max(worst, (lhs - rowUb[r]) / std::max(1.0, fabs(rowUb[r])));
+  }
+  return worst;
 }
 
 void CbcRepairPostprocessSolution(

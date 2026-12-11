@@ -1732,8 +1732,8 @@ bool CbcSolver::reduceRows(OsiSolverInterface *solverIn)
 // (including plain LP-only actions such as SOLVECONTINUOUS/-dualSimplex/
 // -primalSimplex/-barrier); it is now a standalone action, run once ahead of
 // applyLpMethod() by the caller -- the BAB pipeline's babPreRootLPStrenghtening()
-// (gated by -preRootLPStrenghtening) and runSolveContinuous() (unconditionally,
-// to preserve the previous combined behavior for the CLI LP-only commands).
+// (gated by -preRootLPStrenghtening) and runSolveContinuous() only when
+// -rowReductions force explicitly requests the strengthened root LP.
 //
 // Deliberately does NOT resolve/re-solve the LP: clique merging always runs
 // in "before" mode here (no resolve) -- the actual LP optimization is left
@@ -1792,10 +1792,9 @@ bool CbcSolver::preRootLPStrenghtening(OsiSolverInterface *solverIn,
   // Gated on allowRowRemoval because this step *deletes* rows, and a deleted
   // row has no dual value -- there is no postsolve at this point in the
   // pipeline to recover one. Cbc reports no duals for a MIP, so the BAB
-  // pipeline passes true; the LP-only commands (-solveContinuous,
-  // -dualSimplex, -primalSimplex, -barrier) do report duals and keep the
-  // default false. The default is the safe value on purpose: forgetting to
-  // pass the flag loses a reduction, never a dual value.
+  // pipeline passes true. LP-only commands skip this phase unless
+  // -rowReductions force explicitly requests the strengthened root LP;
+  // that opt-in also passes true and does not preserve original-row duals.
   if (allowRowRemoval) {
     if (!reduceRows(solver))
       return false;
@@ -2332,24 +2331,15 @@ int CbcSolver::runSolveContinuous(int forcedMethod,
   parameters_.synchronizeModel();
 #endif
 
-  // Bound propagation + clique merging "before": previously the first two
-  // steps of applyLpMethod(), run unconditionally on every call including
-  // this one; now the standalone preRootLPStrenghtening() action, called
-  // explicitly here to preserve the historical combined behavior of the
-  // SOLVECONTINUOUS/-dualSimplex/-primalSimplex/-barrier CLI commands.
-  // Unlike the BAB pipeline's babPreRootLPStrenghtening(), this is not
-  // gated by -preRootLPStrenghtening -- these are LP-only actions, so the
-  // phase always runs for them, same as before this refactor.
-  //
-  // allowRowRemoval is left at its default false: these commands report dual
-  // values, and the row-removal step has no postsolve to recover a dual for a
-  // row it deleted.
-  //
-  // -rowReductions force opts in to row removal here as well, so these
-  // commands solve exactly the LP the branch-and-bound root would.
+  // LP-only commands need duals for the original LP. CBC's MIP strengthening
+  // changes bounds and rows without a dual postsolve, so skip it by default
+  // and leave LP presolve/postsolve to Clp. Keep -rowReductions force as the
+  // explicit benchmark opt-in to the strengthened branch-and-bound root LP;
+  // duals from that mode are for the modified model, as documented.
   const bool forceRowRemoval = parameters_[CbcParam::ROWREDUCTIONS]->modeVal()
     == CbcParameters::ROWREDUCTIONS_FORCE;
-  if (!preRootLPStrenghtening(model_.solver(), forceRowRemoval)) {
+  if (forceRowRemoval
+    && !preRootLPStrenghtening(model_.solver(), true)) {
     // Infeasibility proved by bound propagation — mark model.
     model_.setProblemStatus(0);
     model_.setSecondaryStatus(1);
@@ -2445,6 +2435,9 @@ int CbcSolver::runSolveContinuous(int forcedMethod,
     } else if (iStatus == 4) {
       iStatus = 2; // difficulties
       iStatus2 = 0;
+    } else if (iStatus == 5) {
+      iStatus = 1;
+      iStatus2 = 5; // user event, where Clp gives its event code (100 up)
     }
     model_.setProblemStatus(iStatus);
     model_.setSecondaryStatus(iStatus2);
@@ -3716,16 +3709,12 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
   CbcParam *cbcParam = parameters[CbcParam::IMPORT];
   cbcParam->readValue(inputQueue, fileName, &message);
   bool canOpen = false;
-  bool absolutePath = true;
   CoinParamUtils::processFile(fileName,
     parameters[CbcParam::DIRECTORY]->dirName());
   if (fileName == "") {
     fileName = parameters[CbcParam::IMPORTFILE]->fileName();
   } else {
     parameters[CbcParam::IMPORTFILE]->setFileName(fileName);
-  }
-  if (fileName[0] != '/' && fileName[0] != '\\' && !strchr(fileName.c_str(), ':')) {
-    absolutePath = false;
   }
   // See if gmpl file
   int gmpl = 0;
@@ -3746,14 +3735,14 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
     size_t percent = fileName.find('%');
     if (percent < length && percent > 0) {
 #ifdef COINUTILS_HAS_GLPK
-      gmpl = 1;
-      fileName = fileName.substr(0, percent);
+      // model%data: processFile() above put the directory in front of the
+      // model file only
       gmplData = fileName.substr(percent + 1);
-      if (!absolutePath) {
-        fileName = parameters[CbcParam::DIRECTORY]->dirName() + fileName;
-        gmplData = parameters[CbcParam::DIRECTORY]->dirName() + fileName;
-      }
-      gmpl = (percent < length - 1) ? 2 : 1;
+      fileName = fileName.substr(0, percent);
+      if (!gmplData.empty())
+        CoinParamUtils::processFile(gmplData,
+          parameters[CbcParam::DIRECTORY]->dirName());
+      gmpl = gmplData.empty() ? 1 : 2;
       printf("GMPL model file %s and data file %s\n",
         fileName.c_str(), gmplData.c_str());
 #else
@@ -3799,6 +3788,9 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
     status = lpSolver->readGMPL(
       fileName.c_str(), (gmpl == 2) ? gmplData.c_str() : NULL,
       keepImportNames_ != 0, &coin_glp_tran_, &coin_glp_prob_);
+#else
+    printGeneralMessage(model_, "Clp was not built with GMPL support");
+    status = -1;
 #endif
   } else {
 #ifdef KILL_ZERO_READLP
@@ -5536,7 +5528,9 @@ int CbcSolver::postprocess(
       // (re)computed before and, if the repair pass ran, after that pass, so
       // it can also be used below to decide whether originalSolver->resolve()
       // is needed at all (see LP2 note below).
-      bool saveSolverFeasible = fullModel && CbcPostprocessSolutionIsFeasible(saveSolver_, fullModel);
+      bool onlyContinuousBounds = false;
+      bool saveSolverFeasible = fullModel
+        && CbcPostprocessSolutionIsFeasible(saveSolver_, fullModel, 1.0e-6, &onlyContinuousBounds);
       {
         // The repair pass's row-by-row propagation/tabu-search phases can be
         // expensive on large models, and (as found investigating a postprocess
@@ -5552,7 +5546,30 @@ int CbcSolver::postprocess(
                    << std::endl;
             printGeneralMessage(model_, buffer.str());
           }
+        } else if (onlyContinuousBounds) {
+          // The rows and the integer variables' bounds are satisfied, and
+          // only continuous variables are outside their bounds (on MIPLIB's
+          // supportcase7, 7 of them at -1.4e-6 with a lower bound of 0). The
+          // repair pass only changes integer variables, so skip it: the LP
+          // below recomputes the continuous variables.
+          if (model_.messageHandler()->logLevel() >= 2) {
+            buffer.str("");
+            buffer << "Postprocess solution satisfies the rows but violates continuous variables' bounds by "
+                   << CbcPostprocessSolutionViolation(saveSolver_->getColSolution(), fullModel)
+                   << " (relative to the size of the bound) - skipping the repair pass"
+                   << std::endl;
+            printGeneralMessage(model_, buffer.str());
+          }
         } else {
+          if (fullModel && model_.messageHandler()->logLevel() >= 2
+            && saveSolver_->getNumCols() >= fullModel->getNumCols()) {
+            buffer.str("");
+            buffer << "Postprocess solution violates the problem by "
+                   << CbcPostprocessSolutionViolation(saveSolver_->getColSolution(), fullModel)
+                   << " (relative to the size of the bound) - running the repair pass"
+                   << std::endl;
+            printGeneralMessage(model_, buffer.str());
+          }
           CbcRepairPostprocessSolution(saveSolver_, fullModel, babModel_, process);
           // Repair may have fixed the violations it targeted -- recheck so
           // the LP2 skip below can still trigger when it did.
@@ -5587,8 +5604,8 @@ int CbcSolver::postprocess(
       //
       // Two ways to shrink or skip this solve:
       //  (a) if saveSolver_'s current solution is already feasible for the
-      //      full original model's rows (checked above for the repair
-      //      pass), no re-optimization is needed at all for a valid MIP
+      //      full original model's rows and column bounds (checked above for
+      //      the repair pass), no re-optimization is needed at all for a valid MIP
       //      solution -- just carry that solution over directly.
       //  (b) otherwise, tighten/fix as many additional (mostly continuous)
       //      bounds as possible via bound propagation given the fixed
@@ -5597,29 +5614,134 @@ int CbcSolver::postprocess(
       if (saveSolverFeasible) {
         originalSolver->setColSolution(saveSolver_->getColSolution());
       } else {
-        CbcBoundPropagation bp;
-        const double bpRemaining = std::max(
-          babModel_->getMaximumSeconds() - babModel_->getCurrentSeconds(), 1.0);
-        bp.run(originalSolver, NULL, 0, CbcBoundPropagation::MILPbt, 20,
-          babModel_->useElapsedTime(), bpRemaining, CoinGetTimeOfDay());
-        // basis
-        CoinWarmStartBasis *basis = dynamic_cast< CoinWarmStartBasis * >(
-          babModel_->solver()->getWarmStart());
-        originalSolver->setBasis(*basis);
-        delete basis;
-        originalSolver->resolve();
-        if (!originalSolver->isProvenOptimal()) {
-          // try all slack
+        // LP2 replaces saveSolver_'s solution: keep it, and how far it is
+        // from feasible, to fall back on if LP2 does worse (see below).
+        const bool checkLp2 = fullModel && n >= fullModel->getNumCols();
+        std::vector< double > postSolution(saveSolver_->getColSolution(),
+          saveSolver_->getColSolution() + n);
+        const double postViolation = checkLp2
+          ? CbcPostprocessSolutionViolation(postSolution.data(), fullModel)
+          : COIN_DBL_MAX;
+        // If only continuous variables' bounds are violated, the integer
+        // values are right and only the LP with them fixed has to be solved
+        // again. Skip LP2 then and solve that LP from scratch (below): on
+        // MIPLIB's supportcase7, LP2 took 400 to 530 s (135,000 to 172,000
+        // iterations from babModel_'s basis) and still violated the problem
+        // by about 1e-5, while the LP from scratch took 0.4 s.
+        const bool runLp2 = !(onlyContinuousBounds && checkLp2);
+        if (runLp2) {
+          CbcBoundPropagation bp;
+          const double bpRemaining = std::max(
+            babModel_->getMaximumSeconds() - babModel_->getCurrentSeconds(), 1.0);
+          bp.run(originalSolver, NULL, 0, CbcBoundPropagation::MILPbt, 20,
+            babModel_->useElapsedTime(), bpRemaining, CoinGetTimeOfDay());
+          // basis
           CoinWarmStartBasis *basis = dynamic_cast< CoinWarmStartBasis * >(
-            babModel_->solver()->getEmptyWarmStart());
+            babModel_->solver()->getWarmStart());
           originalSolver->setBasis(*basis);
           delete basis;
-          originalSolver->initialSolve();
-          OsiClpSolverInterface *osiclp = getClpSolver(originalSolver);
-          if (osiclp)
-            osiclp->getModelPtr()->checkUnscaledSolution();
+          originalSolver->resolve();
+          if (!originalSolver->isProvenOptimal()) {
+            // try all slack
+            CoinWarmStartBasis *basis = dynamic_cast< CoinWarmStartBasis * >(
+              babModel_->solver()->getEmptyWarmStart());
+            originalSolver->setBasis(*basis);
+            delete basis;
+            originalSolver->initialSolve();
+            OsiClpSolverInterface *osiclp = getClpSolver(originalSolver);
+            if (osiclp)
+              osiclp->getModelPtr()->checkUnscaledSolution();
+          }
         }
         // assert(originalSolver->isProvenOptimal());
+        // LP2 starts from the basis of babModel_'s (preprocessed) model and
+        // the bounds the propagation above gives, and on a badly scaled model
+        // it can stop at a solution that violates the problem. On MIPLIB's
+        // supportcase7 with -preprocess papilo it gave 111 rows violated by
+        // more than 1e-6 (up to 5.9e-5) and an objective 0.22 better than the
+        // optimum, although the same integer values with the LP solved from
+        // scratch give the optimum. So check its solution. If it is not
+        // feasible, solve the LP again with saveSolver_'s bounds from an
+        // all-slack basis (presolve, dual simplex); if that does not give a
+        // feasible solution either, keep whichever of the solutions (LP2's,
+        // the new LP's, postprocessing's) violates the problem least.
+        // Without LP2, this is the only LP.
+        if (checkLp2) {
+          const double tolerance = 1.0e-6;
+          const bool lpOptimal = runLp2 && originalSolver->isProvenOptimal();
+          const double lpViolation = runLp2
+            ? CbcPostprocessSolutionViolation(originalSolver->getColSolution(), fullModel)
+            : COIN_DBL_MAX;
+          if (!lpOptimal || lpViolation > tolerance) {
+            std::vector< double > lpSolution;
+            if (runLp2)
+              lpSolution.assign(originalSolver->getColSolution(),
+                originalSolver->getColSolution() + n);
+            originalSolver->setColLower(saveSolver_->getColLower());
+            originalSolver->setColUpper(saveSolver_->getColUpper());
+            CoinWarmStartBasis *slack = dynamic_cast< CoinWarmStartBasis * >(
+              originalSolver->getEmptyWarmStart());
+            originalSolver->setWarmStart(slack);
+            delete slack;
+            bool saveDual, savePresolve;
+            OsiHintStrength saveDualStrength, savePresolveStrength;
+            originalSolver->getHintParam(OsiDoDualInInitial, saveDual, saveDualStrength);
+            originalSolver->getHintParam(OsiDoPresolveInInitial, savePresolve, savePresolveStrength);
+            originalSolver->setHintParam(OsiDoDualInInitial, true, OsiHintTry);
+            originalSolver->setHintParam(OsiDoPresolveInInitial, true, OsiHintTry);
+            originalSolver->initialSolve();
+            originalSolver->setHintParam(OsiDoDualInInitial, saveDual, saveDualStrength);
+            originalSolver->setHintParam(OsiDoPresolveInInitial, savePresolve, savePresolveStrength);
+            const bool newOptimal = originalSolver->isProvenOptimal();
+            const double newViolation = CbcPostprocessSolutionViolation(
+              originalSolver->getColSolution(), fullModel);
+            const char *kept = "the new LP's";
+            double keptViolation = newViolation;
+            if (!newOptimal || newViolation > tolerance) {
+              if (runLp2 && lpViolation < keptViolation) {
+                kept = "the first LP's";
+                keptViolation = lpViolation;
+                originalSolver->setColSolution(lpSolution.data());
+              }
+              if (postViolation < keptViolation) {
+                kept = "postprocessing's";
+                keptViolation = postViolation;
+                originalSolver->setColSolution(postSolution.data());
+              }
+            }
+            buffer.str("");
+            if (runLp2) {
+              buffer << "Postprocessing: the LP with the integer variables fixed "
+                     << (lpOptimal ? "ended optimal" : "did not end optimal")
+                     << " with a solution violating the problem by " << lpViolation
+                     << "; solved again from scratch it "
+                     << (newOptimal ? "ended optimal" : "did not end optimal")
+                     << ", violation " << newViolation
+                     << "; kept " << kept << " solution (violation " << keptViolation
+                     << "; before the LP " << postViolation << ")" << std::endl;
+              printGeneralMessage(model_, buffer.str());
+            } else if (keptViolation > tolerance
+              || model_.messageHandler()->logLevel() >= 2) {
+              buffer << "Postprocessing: the LP with the integer variables fixed, solved from scratch, "
+                     << (newOptimal ? "ended optimal" : "did not end optimal")
+                     << ", violation " << newViolation
+                     << "; kept " << kept << " solution (violation " << keptViolation
+                     << "; before the LP " << postViolation << ")" << std::endl;
+              printGeneralMessage(model_, buffer.str());
+            }
+            if (keptViolation > tolerance) {
+              buffer.str("");
+              buffer << "Warning: the solution after postprocessing violates the problem by "
+                     << keptViolation << " (relative to the size of the bound)" << std::endl;
+              printGeneralMessage(model_, buffer.str());
+            }
+          } else if (model_.messageHandler()->logLevel() >= 2) {
+            buffer.str("");
+            buffer << "Postprocessing: the LP with the integer variables fixed is feasible (violation "
+                   << lpViolation << "; before the LP " << postViolation << ")" << std::endl;
+            printGeneralMessage(model_, buffer.str());
+          }
+        }
       }
 #endif
       babModel_->assignSolver(saveSolver_);
@@ -5819,10 +5941,14 @@ int CbcSolver::postprocess(
       iStat2 = 0; // solution and search completed
     statistics.seconds = time2 - time1;
     statistics.sys_seconds = CoinSysTime();
-    statistics.elapsed_seconds = CoinWallclockTime();
+    statistics.elapsed_seconds = CoinWallclockTime() - time1Elapsed;
     statistics.obj = babModel_->getObjValue();
-    statistics.continuous = babModel_->getContinuousObjective();
-    statistics.tighter = babModel_->rootObjectiveAfterCuts();
+    // getObjValue() and getBestPossibleObjValue() are in the model's own
+    // sense; the two root objectives are kept as for a minimisation.
+    const double objSense = babModel_->solver()->getObjSense();
+    statistics.bound = babModel_->getBestPossibleObjValue();
+    statistics.continuous = babModel_->getContinuousObjective() * objSense;
+    statistics.tighter = babModel_->rootObjectiveAfterCuts() * objSense;
     statistics.nodes = babModel_->getNodeCount();
     statistics.iterations = babModel_->getIterationCount();
     statistics.result = statusName[iStat] + minor[iStat2];
@@ -6425,6 +6551,9 @@ int CbcSolver::solveInitialLp(
       double value = columnPrimal[iColumn];
       double above = value - columnLower[iColumn];
       double below = columnUpper[iColumn] - value;
+      // If both large then make larger (but still not much larger)
+      if (above>=1.0e12&&below>=1.0e12)
+	largest = std::max(largest,1.0001e10);
       if (above < 1.0e12) {
         largest = std::max(largest, above);
       }
@@ -12027,7 +12156,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
 #endif
       // TODO: See what's going on with these free-standing parameters
       initialPumpTune_ = 1005043;
-      tunePreProcess = 6;
+      tunePreProcess = 6; // should be 6|512 (but fails make test fix test!);
       probingMode = CbcParameters::CGIfMove;
       parameters[CbcParam::DIVEOPT]->setVal(2);
       // Only apply the strategy default for FPUMPITS if the user hasn't set it
@@ -13327,10 +13456,10 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         switch (cbcParamCode) {
         case CbcParam::SOLVECONTINUOUS: {
           // Solve the LP relaxation via runSolveContinuous()/applyLpMethod(),
-          // which handles bound propagation, clique merging "before",
-          // model-level LP settings, LP racing, and the full configured
-          // ClpSolve solve — all using the same member-variable state as
-          // the -solve (BAB) path.
+          // which applies model-level LP settings, LP racing, and the full
+          // configured ClpSolve solve using the same state as -solve (BAB).
+          // CBC MIP strengthening is skipped unless -rowReductions force
+          // explicitly requests the modified root LP.
           if (!goodModel) {
             printGeneralWarning(model_, "** Current model not valid\n");
             continue;

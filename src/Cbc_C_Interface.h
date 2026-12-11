@@ -978,6 +978,14 @@ Cbc_maxNameLength(Cbc_Model *model);
  * Parameter validation occurs at solve time — invalid names will
  * produce "Unrecognized parameter" messages during Cbc_solve().
  *
+ * An LP solve (a model with no integer variables or SOS, a solve with
+ * Cbc_setSolveRelax(), Cbc_solveLinearProgram() and Cbc_resolve()) does
+ * not run the command parser. Of the parameters set by name it uses
+ * primalTolerance, dualTolerance, zeroTolerance, seconds, lpseconds,
+ * maxIterations, logLevel, lplogLevel, pertValue and randomSeed, in place
+ * of the typed values; it ignores a value that is not a number or is out
+ * of range.
+ *
  * This is the preferred parameter-setting function. It replaces the
  * need for Cbc_setIntParam/Cbc_setDblParam for most use cases.
  *
@@ -1340,7 +1348,8 @@ Cbc_solve(Cbc_Model *model);
  * INT_PARAM_LP_FAST_PREPROCESS, now deprecated/no-op).
  *
  * Respects time limit, iteration limit, tolerances, dual pivot algorithm,
- * and log level from the current parameters.
+ * and log level from the current parameters, including those set by name
+ * (see Cbc_setParam()).
  *
  * @param model problem object
  * @return 0=optimal, 1=stopped, 2=infeasible, 3=unbounded

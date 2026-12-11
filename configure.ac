@@ -78,8 +78,20 @@ AC_COIN_CHK_GNU_READLINE([CbcLib])
 # Ampl Solver library
 AC_COIN_CHK_PKG(ASL,[CbcLib],[coinasl])
 
+# GLPK, for reading GMPL models. CbcSolver calls GLPK itself when CoinUtils
+# was built with it (COINUTILS_HAS_GLPK), so Cbc has to link it too: on
+# platforms that do not allow undefined symbols in a shared library, it is
+# not enough that CoinUtils links it.
+AC_COIN_CHK_PKG(Glpk,[CbcLib],[coinglpk])
+
 # Nauty library (for symmetry detection).
 AC_COIN_CHK_PKG([Nauty],[CbcLib],[nauty])
+
+# PaPILO as a presolver (-preprocess papilo and its variants), from
+# ThirdParty-Papilo. The PaPILO code is in Cgl's CglPreProcess, which brings
+# in the library, so Cgl must have been built with PaPILO too. That is checked
+# below, once the flags are final.
+AC_COIN_CHK_PKG(Papilo,,[coinpapilo])
 
 #############################################################################
 
@@ -107,6 +119,27 @@ AC_COIN_CHK_PKG(Miplib3,,[coindatamiplib3],,dataonly)
 AC_COIN_CHK_LIB(Cplex,[CbcLib],[-lcplex -lpthread -lm -ldl],[],[],[CPXgetstat])
 
 AC_COIN_FINALIZE_FLAGS([CbcLib OsiCbcLib CbcUnitTest])
+
+if test $coin_has_papilo = yes ; then
+  AC_MSG_CHECKING([whether Cgl was built with PaPILO])
+  AC_LANG_PUSH(C++)
+  cbc_save_LIBS="$LIBS"
+  LIBS="$CBCLIB_LFLAGS $LIBS"
+  AC_LINK_IFELSE(
+    [AC_LANG_PROGRAM([[class CglPreProcess;
+void zapPapilo(int pOptions, CglPreProcess *process);]],
+                     [[zapPapilo(0, 0);]])],
+    [cbc_cgl_has_papilo=yes],[cbc_cgl_has_papilo=no])
+  LIBS="$cbc_save_LIBS"
+  AC_LANG_POP(C++)
+  AC_MSG_RESULT([$cbc_cgl_has_papilo])
+  if test $cbc_cgl_has_papilo = yes ; then
+    AC_DEFINE([CBC_USE_PAPILO],[1],
+      [Define to 1 to offer PaPILO as a presolver (-preprocess papilo).])
+  else
+    AC_MSG_WARN([PaPILO is available, but Cgl was built without it, so Cbc cannot use it.])
+  fi
+fi
 
 #############################################################################
 #                       CbcGeneric configuration                            #

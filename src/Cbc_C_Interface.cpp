@@ -1584,6 +1584,14 @@ Cbc_getIntParam(Cbc_Model *model, enum IntParam which) {
   return model->int_param[which];
 }
 
+// The command-line parameter definitions, for matching names and checking
+// values the way the command line does without constructing a CbcSolver
+static CbcParameters &Cbc_parameterDefinitions()
+{
+  static CbcParameters definitions;
+  return definitions;
+}
+
 static int Cbc_storeParameter(Cbc_Model *model, const char *name, const char *value)
 {
   if (!name || !name[0]) {
@@ -1595,7 +1603,7 @@ static int Cbc_storeParameter(Cbc_Model *model, const char *name, const char *va
   // Validate these at setting time: LP resolves do not run the command parser.
   // Copies of the shared definitions preserve CLI matching and range checks
   // without constructing a CbcSolver on every warm-start solve.
-  static CbcParameters definitions;
+  CbcParameters &definitions = Cbc_parameterDefinitions();
   for (int code : { CbcParam::REOPTMETHOD, CbcParam::REOPTPRESOLVE,
          CbcParam::REOPTPERTVALUE }) {
     if (definitions[code]->matches(key) != 1)
@@ -2332,9 +2340,15 @@ static int Cbc_solveLPColdViaCbcSolver(Cbc_Model *model, OsiClpSolverInterface *
   // "terminate called after throwing an instance of 'CoinError'". Translating
   // it into a legible diagnostic first matches how Cbc_solve() below handles
   // the same class of error.
+  //
+  // applyLpMethod() solves with Clp's own message handler. Neither -log nor
+  // CbcSolver::initialize() sets its log level, so set it here for the solve.
+  const int savedClpLogLevel = clps->logLevel();
   try {
     cbcSolver.run(inputQueue);
+    clps->setLogLevel(model->int_param[INT_PARAM_LOG_LEVEL]);
     cbcSolver.applyLpMethod(solver, -1);
+    clps->setLogLevel(savedClpLogLevel);
   } catch (CoinError &e) {
     fprintf(stderr, "%s ERROR: %s::%s, %s\n", "Cbc_solveLinearProgram",
       e.className().c_str(), e.methodName().c_str(), e.message().c_str());
@@ -2357,10 +2371,95 @@ static int Cbc_solveLPColdViaCbcSolver(Cbc_Model *model, OsiClpSolverInterface *
   return Cbc_mapLpResult(model, solver, clps);
 }
 
+// Cbc_solve() queues the parameters set by name (Cbc_setParameter(),
+// Cbc_setParam()) after the typed ones, so the named ones win. The LP solve
+// below does not run the command parser: it reads the typed values. So, while
+// it runs, this puts the values set by name in place of the typed ones for
+// the settings the LP solve applies itself, and puts the typed ones back
+// afterwards (#512). A value that is not a number, or is out of the range the
+// command line accepts, is ignored; Cbc.jl, for one, unsets a parameter by
+// setting it to such a value.
+class Cbc_NamedLpSettings {
+public:
+  explicit Cbc_NamedLpSettings(Cbc_Model *model)
+    : model_(model)
+  {
+    if (model->vcbcOptions.empty())
+      return;
+    // Where two names set the same value, the later, LP-specific one wins
+    static const struct {
+      bool clp; // a ClpParam code, else a CbcParam code
+      int code;
+      int which; // a DblParam for a double parameter, else an IntParam
+    } settings[] = {
+      { true, ClpParam::PRIMALTOLERANCE, DBL_PARAM_PRIMAL_TOL },
+      { true, ClpParam::DUALTOLERANCE, DBL_PARAM_DUAL_TOL },
+      { true, ClpParam::ZEROTOLERANCE, DBL_PARAM_ZERO_TOL },
+      { false, CbcParam::TIMELIMIT, DBL_PARAM_TIME_LIMIT }, // seconds
+      { true, ClpParam::TIMELIMIT, DBL_PARAM_TIME_LIMIT }, // lpseconds
+      { true, ClpParam::MAXITERATION, INT_PARAM_MAX_ITER },
+      { false, CbcParam::LOGLEVEL, INT_PARAM_LOG_LEVEL },
+      { false, CbcParam::LPLOGLEVEL, INT_PARAM_LOG_LEVEL },
+      { true, ClpParam::PERTVALUE, INT_PARAM_PERT_VALUE },
+      { true, ClpParam::RANDOMSEED, INT_PARAM_RANDOM_SEED },
+    };
+    CbcParameters &definitions = Cbc_parameterDefinitions();
+    for (const auto &setting : settings) {
+      const CoinParam *def = setting.clp
+        ? static_cast< const CoinParam * >(definitions.clpParameters()[setting.code])
+        : static_cast< const CoinParam * >(definitions[setting.code]);
+      // The last of the names that match, as the command parser would see it
+      const std::string *value = NULL;
+      for (const std::string &key : model->vcbcOptions) {
+        const size_t start = key.find_first_not_of('-');
+        if (start != std::string::npos && def->matches(key.substr(start)) == 1)
+          value = &model->cbcOptions[key];
+      }
+      if (!value)
+        continue;
+      const char *text = value->c_str();
+      char *end = NULL;
+      errno = 0;
+      if (def->type() == CoinParam::paramDbl) {
+        const double v = strtod(text, &end);
+        if (!errno && end != text && !*end && v >= def->lowerDblVal() && v <= def->upperDblVal()) {
+          saved_.push_back({ true, setting.which, model->dbl_param[setting.which] });
+          model->dbl_param[setting.which] = v;
+        }
+      } else {
+        const long v = strtol(text, &end, 10);
+        if (!errno && end != text && !*end && v >= def->lowerIntVal() && v <= def->upperIntVal()) {
+          saved_.push_back({ false, setting.which, static_cast< double >(model->int_param[setting.which]) });
+          model->int_param[setting.which] = static_cast< int >(v);
+        }
+      }
+    }
+  }
+  ~Cbc_NamedLpSettings()
+  {
+    for (auto it = saved_.rbegin(); it != saved_.rend(); ++it) {
+      if (it->dbl)
+        model_->dbl_param[it->which] = it->value;
+      else
+        model_->int_param[it->which] = static_cast< int >(it->value);
+    }
+  }
+
+private:
+  Cbc_Model *model_;
+  struct Saved {
+    bool dbl;
+    int which;
+    double value;
+  };
+  std::vector< Saved > saved_;
+};
+
 int CBC_LINKAGE
 Cbc_solveLinearProgram(Cbc_Model *model)
 {
   Cbc_flush( model );
+  Cbc_NamedLpSettings namedSettings(model);
   OsiClpSolverInterface *solver = model->solver_;
   ClpSimplex *clps = solver->getModelPtr();
   assert(clps);
@@ -2634,7 +2733,7 @@ static void Cbc_getMIPOptimizationResults( Cbc_Model *model, CbcModel &cbcModel 
 
   /* solution pool */
   for ( int i=0 ; i<numSols ; ++i ) {
-    (*(model->mipSavedSolutionObj))[i] = cbcModel.savedSolutionObjective(i);
+    (*(model->mipSavedSolutionObj))[i] = cbcModel.savedSolutionObjective(i) * cbcModel.solver()->getObjSense();
     const double *xi = cbcModel.savedSolution(i);
     double *xd = model->mipSavedSolution->operator[](i).data();
     memcpy(xd, xi, sizeof(double)*numCols );

@@ -30,6 +30,9 @@
 /* Define to 1 if the Cplex package is available */
 #undef CBC_HAS_CPLEX
 
+/* Define to 1 if Glpk is available. */
+#undef CBC_HAS_GLPK
+
 /* Define to 1 if Miplib3 is available. */
 #undef CBC_HAS_MIPLIB3
 
@@ -48,6 +51,9 @@
 /* Define to 1 if OsiTests is available. */
 #undef CBC_HAS_OSITESTS
 
+/* Define to 1 if Papilo is available. */
+#undef CBC_HAS_PAPILO
+
 /* Define to 1 if the pthreadsw32 package is available */
 #undef CBC_HAS_PTHREADSW32
 
@@ -59,6 +65,9 @@
 
 /* Define to 1 if the SMP version of Cbc should be compiled */
 #undef CBC_THREAD
+
+/* Define to 1 to offer PaPILO as a presolver (-preprocess papilo). */
+#undef CBC_USE_PAPILO
 
 /* Version number of project */
 #undef CBC_VERSION

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <fstream>
 #include <iomanip>
 #include <sstream>
@@ -151,7 +152,7 @@ bool CbcSolverStatistics::writeCsv(CbcParameters &parameters,
   // fixed canonical set (2 columns each: cuts and time) so the file's
   // column layout never changes across runs/instances.
   std::ostringstream headerStream;
-  headerStream << "Name,result,time,sys,elapsed,objective,continuous,"
+  headerStream << "Name,result,time,sys,elapsed,objective,bound,continuous,"
                << "lp_seconds,tightened,cut_time,"
                << "nodes,iterations,rows,columns,processed_rows,"
                << "processed_columns,cgraph_time,cgraph_density,"
@@ -180,6 +181,10 @@ bool CbcSolverStatistics::writeCsv(CbcParameters &parameters,
              << formatDouble(sys_seconds, 2, std::ios_base::fixed) << ','
              << formatDouble(elapsed_seconds, 2, std::ios_base::fixed) << ','
              << formatDouble(obj, 16) << ','
+             // Empty when no bound is known (branch and bound did not run,
+             // or the time limit stopped the first LP).
+             << (std::fabs(bound) < 1.0e50 ? formatDouble(bound, 16) : "")
+             << ','
              << formatDouble(continuous, 6) << ','
              << formatDouble(lp_seconds, 2, std::ios_base::fixed) << ','
              << formatDouble(tighter, 6) << ','

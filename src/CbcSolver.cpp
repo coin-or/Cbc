@@ -5384,6 +5384,42 @@ int CbcSolver::postprocess(
             babModel_->solver()->setColUpper(j, v);
           }
         }
+        // SOS sets: postprocessing fixes only the integer variables before
+        // its last LP on the original model, so that LP can move continuous
+        // SOS members and break the SOS conditions (a2 = a3 = 1 in an SOS1
+        // set, say).  Fix the members that are zero in the solution at zero
+        // in the original model; any solution of the LP is then still valid.
+        // model_ has the SOS objects in the original numbering (sets read
+        // from a file are turned into objects too).
+        {
+          const int nOriginal = saveSolver_->getNumCols();
+          std::vector< char > sosMember(nOriginal, 0);
+          bool anySos = false;
+          for (int iObj = 0; iObj < model_.numberObjects(); iObj++) {
+            const CbcSOS *sos = dynamic_cast< const CbcSOS * >(model_.object(iObj));
+            if (!sos)
+              continue;
+            for (int k = 0; k < sos->numberMembers(); k++) {
+              const int j = sos->members()[k];
+              if (j >= 0 && j < nOriginal) {
+                sosMember[j] = 1;
+                anySos = true;
+              }
+            }
+          }
+          if (anySos) {
+            const double *lower = saveSolver_->getColLower();
+            const double *upper = saveSolver_->getColUpper();
+            for (int i = 0; i < nBabCols; i++) {
+              const int j = originalColumns[i];
+              if (j >= 0 && j < nOriginal && sosMember[j] && fabs(bs[i]) <= 1.0e-14
+                && lower[j] <= 0.0 && upper[j] >= 0.0) {
+                saveSolver_->setColLower(j, 0.0);
+                saveSolver_->setColUpper(j, 0.0);
+              }
+            }
+          }
+        }
         babModel_->solver()->setColSolution(bs);
       }
       setPreProcessingMode(babModel_->solver(), 2);

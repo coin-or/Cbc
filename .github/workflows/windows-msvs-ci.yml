@@ -93,7 +93,6 @@ jobs:
         run: |
           mkdir dist
           copy ${{ github.event.repository.name }}\README.* dist\.
-          copy ${{ github.event.repository.name }}\AUTHORS.* dist\.
           copy ${{ github.event.repository.name }}\LICENSE.* dist\.
           mkdir dist\bin
           copy ${{ github.event.repository.name }}\MSVisualStudio\v17\${{ env.output_dir }}\*.exe dist\bin\.

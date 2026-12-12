@@ -53,7 +53,8 @@ std::string buildRuntimeOptions(const std::deque< std::string > &tokens)
 {
   std::ostringstream stream;
   bool first = true;
-  for (const std::string &token : tokens) {
+  for (std::size_t i = 0; i < tokens.size(); ++i) {
+    const std::string &token = tokens[i];
     if (token.empty())
       continue;
     if (token == "cbc" || token == "clp")
@@ -61,8 +62,19 @@ std::string buildRuntimeOptions(const std::deque< std::string > &tokens)
     std::string lower = toLower(token);
     if (lower.find(".mps") != std::string::npos || lower.find(".gz") != std::string::npos)
       continue;
-    if (lower.rfind("-writestat", 0) == 0)
+    // The command without its '-' (cbc takes commands with or without one).
+    const std::string command = lower.substr(
+      std::min(lower.find_first_not_of('-'), lower.size()));
+    // Stop at writeStatistics, which writes this line.
+    if (command.rfind("writestat", 0) == 0)
       break;
+    // Leave out csvStatistics (at least "csv") and its file name: it names
+    // the file, or writes this line as in 2.10's "-solve -csv stats.csv".
+    if (command.size() >= 3 && std::string("csvstatistics").rfind(command, 0) == 0) {
+      if (i + 1 < tokens.size() && !tokens[i + 1].empty() && tokens[i + 1][0] != '-')
+        ++i;
+      continue;
+    }
     if (!first)
       stream << ' ';
     stream << token;

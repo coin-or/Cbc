@@ -13155,6 +13155,19 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           printGeneralMessage(model_, message);
           continue;
         }
+        // In 2.10, csvStatistics wrote the statistics itself ("cbc model.mps
+        // -solve -csv stats.csv"). It still does once a solve has finished;
+        // before that it only sets the file for a later writeStatistics.
+        if (cbcParamCode == CbcParam::CSVSTATSFILE && statistics.hasResult()) {
+          fileName = cbcParam->fileName();
+          CoinParamUtils::processFile(fileName,
+            parameters[CbcParam::DIRECTORY]->dirName());
+          if (!statistics.writeCsv(parameters, fileName, saveInputQueue)) {
+            buffer.str("");
+            buffer << "Unable to open file " << fileName.c_str();
+            printGeneralMessage(model_, buffer.str());
+          }
+        }
       } else {
         // action
         if (cbcParamCode == CbcParam::EXIT || cbcParamCode == CbcParam::STOP || cbcParamCode == CbcParam::QUIT || cbcParamCode == CbcParam::END) {

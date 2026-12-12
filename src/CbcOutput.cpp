@@ -119,8 +119,9 @@ static bool parseIncumbentMsg(const char *buf, IncumbentMsg &out)
   out.method = (byP && aftP && aftP > byP + 10) ? std::string(byP + 10, aftP) : "B&B";
   if (!aftP)
     return false;
-  long int iterations;
-  int nGot = std::sscanf(aftP, " after %*ld iterations and %ld nodes %d depth %d ontree (%lf",
+  // The iteration count is skipped with a scan set: "%*ld" (assignment
+  // suppression with a length modifier) is rejected by GCC's -Wformat.
+  int nGot = std::sscanf(aftP, " after %*[0-9] iterations and %ld nodes %d depth %d ontree (%lf",
     &out.nodes, &out.depth, &out.ontree, &out.elapsed);
   return (nGot == 4);
 }
@@ -1555,9 +1556,10 @@ int CbcOutputHandler::print()
           double obj, elapsed;
           long nodes;
           int depth, ontree;
-          // Note: "%*ld" (iterations) is assignment-suppressed, so it has no
-          // corresponding argument/pointer and does not count toward nGot.
-          int nGot = std::sscanf(p, "Integer solution of %lf found after %*ld iterations and %ld nodes %d depth %d ontree (%lf",
+          // The iteration count is skipped with an assignment-suppressed scan
+          // set, which has no argument and does not count toward nGot ("%*ld"
+          // would be the same, but GCC's -Wformat rejects it).
+          int nGot = std::sscanf(p, "Integer solution of %lf found after %*[0-9] iterations and %ld nodes %d depth %d ontree (%lf",
             &obj, &nodes, &depth,
             &ontree, &elapsed);
           if (nGot == 5)

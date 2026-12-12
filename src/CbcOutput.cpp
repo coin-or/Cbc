@@ -160,28 +160,38 @@ CbcImportHandler::CbcImportHandler()
 {
   // Suppress all immediate output — we collect and display later.
   setFilePointer(nullptr);
-  setLogLevel(0);
+  // Log level 1, so that print() also sees the detail-1 warnings 3007 and
+  // 3008. Nothing is printed directly; print() keeps only the messages below.
+  setLogLevel(1);
   setPrefix(false); // no "CoinNNNNW " prefix in buffered text
 }
 
 int CbcImportHandler::print()
 {
   const int ext = currentMessage().externalNumber();
-  // Capture detail-0 MPS/LP parse messages by external number:
+  // Capture MPS/LP parse messages by external number:
   //   3001 COIN_MPS_ILLEGAL     3002 COIN_MPS_BADIMAGE
   //   3003 COIN_MPS_DUPOBJ      3004 COIN_MPS_DUPROW
   //   3005 COIN_MPS_NOMATCHROW  3006 COIN_MPS_NOMATCHCOL
+  //   3007 COIN_GENERAL_WARNING (CoinLpIO's warnings, including the
+  //        "Line N <text>" line it prints before throwing on a parse error)
+  //   3008 COIN_MPS_CHANGED     (duplicate generated names were renamed)
   //   6001 COIN_MPS_FILE        6002 COIN_MPS_BADFILE1
   //   6003 COIN_MPS_BADFILE2    6004 COIN_MPS_EOF
   //   6005 COIN_MPS_RETURNING
-  bool isParseDiag = (ext >= 3001 && ext <= 3006)
+  bool isParseDiag = (ext >= 3001 && ext <= 3008)
     || (ext >= 6001 && ext <= 6005);
   if (isParseDiag) {
     totalErrors_++;
     if ((int)errors_.size() < MAX_STORED) {
       const char *buf = messageBuffer();
-      if (buf && *buf)
-        errors_.emplace_back(buf);
+      if (buf && *buf) {
+        std::string msg(buf);
+        while (!msg.empty() && (msg.back() == '\n' || msg.back() == '\r'))
+          msg.pop_back();
+        if (!msg.empty())
+          errors_.push_back(msg);
+      }
     }
   }
   return 0; // always suppress immediate printing
@@ -1294,8 +1304,14 @@ void CbcOutput::printImportErrors(FILE *fp, const CbcImportHandler &ih)
   const auto &msgs = ih.errors();
   const int shown = (int)msgs.size();
   fprintf(fp, "\n  %s %d parse warning(s) in input file:\n", warn, total);
-  for (const auto &m : msgs)
-    fprintf(fp, "    %s\n", m.c_str());
+  for (const auto &m : msgs) {
+    // Indent the continuation lines of multi-line messages too.
+    std::string text(m);
+    for (size_t pos = text.find('\n'); pos != std::string::npos;
+         pos = text.find('\n', pos + 5))
+      text.replace(pos, 1, "\n    ");
+    fprintf(fp, "    %s\n", text.c_str());
+  }
   if (total > shown)
     fprintf(fp, "    ... and %d more\n", total - shown);
   fflush(fp);

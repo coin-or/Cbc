@@ -102,7 +102,7 @@ noinst_PROGRAMS = cbc_validate_sol$(EXEEXT) mip-c-solve$(EXEEXT) \
 	coefstr-test$(EXEEXT) rowred-test$(EXEEXT) \
 	row-activity-test$(EXEEXT) final-bound-test$(EXEEXT) \
 	progress-callback-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
-	setparam-override-test$(EXEEXT) \
+	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) \
 	bkclique-bench$(EXEEXT) clqext-bench$(EXEEXT) \
 	zerohalf-bench$(EXEEXT) probing-bench$(EXEEXT) \
 	gomory-bench$(EXEEXT) lagomory-bench$(EXEEXT) \
@@ -132,6 +132,9 @@ AM_V_lt = $(am__v_lt_@AM_V@)
 am__v_lt_ = $(am__v_lt_@AM_DEFAULT_V@)
 am__v_lt_0 = --silent
 am__v_lt_1 = 
+am_capi_io_test_OBJECTS = capi-io-test.$(OBJEXT)
+capi_io_test_OBJECTS = $(am_capi_io_test_OBJECTS)
+capi_io_test_DEPENDENCIES = ../src/libCbc.la
 am_cbc_validate_sol_OBJECTS = cbc_validate_sol.$(OBJEXT)
 cbc_validate_sol_OBJECTS = $(am_cbc_validate_sol_OBJECTS)
 cbc_validate_sol_DEPENDENCIES = ../src/libCbc.la
@@ -237,10 +240,10 @@ DEFAULT_INCLUDES = -I.@am__isrc@ -I$(top_builddir)/src -I$(top_builddir)/src/Osi
 depcomp = $(SHELL) $(top_srcdir)/depcomp
 am__maybe_remake_depfiles = depfiles
 am__depfiles_remade = ./$(DEPDIR)/bkclique-bench.Po \
-	./$(DEPDIR)/cbc_validate_sol.Po ./$(DEPDIR)/cbcmain1-test.Po \
-	./$(DEPDIR)/clqext-bench.Po ./$(DEPDIR)/coefstr-test.Po \
-	./$(DEPDIR)/final-bound-test.Po ./$(DEPDIR)/gomory-bench.Po \
-	./$(DEPDIR)/impclique-bench.Po \
+	./$(DEPDIR)/capi-io-test.Po ./$(DEPDIR)/cbc_validate_sol.Po \
+	./$(DEPDIR)/cbcmain1-test.Po ./$(DEPDIR)/clqext-bench.Po \
+	./$(DEPDIR)/coefstr-test.Po ./$(DEPDIR)/final-bound-test.Po \
+	./$(DEPDIR)/gomory-bench.Po ./$(DEPDIR)/impclique-bench.Po \
 	./$(DEPDIR)/impclique-explore.Po \
 	./$(DEPDIR)/impclique-real-bench.Po \
 	./$(DEPDIR)/impclique-vs-clique-bench.Po \
@@ -254,8 +257,8 @@ am__depfiles_remade = ./$(DEPDIR)/bkclique-bench.Po \
 	./$(DEPDIR)/rins-bench.Po ./$(DEPDIR)/row-activity-test.Po \
 	./$(DEPDIR)/rowred-test.Po \
 	./$(DEPDIR)/setparam-override-test.Po \
-	./$(DEPDIR)/spp-grasp-bench.Po \
-	./$(DEPDIR)/twomir-bench.Po ./$(DEPDIR)/zerohalf-bench.Po
+	./$(DEPDIR)/spp-grasp-bench.Po ./$(DEPDIR)/twomir-bench.Po \
+	./$(DEPDIR)/zerohalf-bench.Po
 am__mv = mv -f
 CXXCOMPILE = $(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) \
 	$(AM_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS)
@@ -275,11 +278,12 @@ AM_V_CXXLD = $(am__v_CXXLD_@AM_V@)
 am__v_CXXLD_ = $(am__v_CXXLD_@AM_DEFAULT_V@)
 am__v_CXXLD_0 = @echo "  CXXLD   " $@;
 am__v_CXXLD_1 = 
-SOURCES = $(bkclique_bench_SOURCES) $(cbc_validate_sol_SOURCES) \
-	$(cbcmain1_test_SOURCES) $(clqext_bench_SOURCES) \
-	$(coefstr_test_SOURCES) $(final_bound_test_SOURCES) \
-	$(gomory_bench_SOURCES) $(impclique_bench_SOURCES) \
-	$(impclique_explore_SOURCES) $(impclique_real_bench_SOURCES) \
+SOURCES = $(bkclique_bench_SOURCES) $(capi_io_test_SOURCES) \
+	$(cbc_validate_sol_SOURCES) $(cbcmain1_test_SOURCES) \
+	$(clqext_bench_SOURCES) $(coefstr_test_SOURCES) \
+	$(final_bound_test_SOURCES) $(gomory_bench_SOURCES) \
+	$(impclique_bench_SOURCES) $(impclique_explore_SOURCES) \
+	$(impclique_real_bench_SOURCES) \
 	$(impclique_vs_clique_bench_SOURCES) $(lagomory_bench_SOURCES) \
 	$(landp_bench_SOURCES) $(lazy_constraint_test_SOURCES) \
 	$(lp_relaxation_test_SOURCES) $(mip_c_solve_SOURCES) \
@@ -288,9 +292,8 @@ SOURCES = $(bkclique_bench_SOURCES) $(cbc_validate_sol_SOURCES) \
 	$(oddwheel_bench_SOURCES) $(probing_bench_SOURCES) \
 	$(progress_callback_test_SOURCES) $(rins_bench_SOURCES) \
 	$(row_activity_test_SOURCES) $(rowred_test_SOURCES) \
-	$(setparam_override_test_SOURCES) \
-	$(spp_grasp_bench_SOURCES) $(twomir_bench_SOURCES) \
-	$(zerohalf_bench_SOURCES)
+	$(setparam_override_test_SOURCES) $(spp_grasp_bench_SOURCES) \
+	$(twomir_bench_SOURCES) $(zerohalf_bench_SOURCES)
 am__can_run_installinfo = \
   case $$AM_UPDATE_INFO_DIR in \
     n|no|NO) false;; \
@@ -493,7 +496,7 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 # available, a solve of p0033 with the cbc executable.
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
-	setparam-override-test$(EXEEXT)
+	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT)
 
 cbc_validate_sol_SOURCES = cbc_validate_sol.cpp
 cbc_validate_sol_LDADD = ../src/libCbc.la
@@ -506,6 +509,12 @@ final_bound_test_LDADD = ../src/libCbc.la
 # override the typed C interface defaults that Cbc_solve() also queues.
 setparam_override_test_SOURCES = setparam-override-test.cpp
 setparam_override_test_LDADD = ../src/libCbc.la
+
+# capi-io-test: the C interface on a model with nothing loaded (an abandoned
+# status, not a crash) and Cbc_readMps("name") reading the file that
+# Cbc_writeMps("name") wrote.
+capi_io_test_SOURCES = capi-io-test.cpp
+capi_io_test_LDADD = ../src/libCbc.la
 progress_callback_test_SOURCES = progress-callback-test.cpp
 progress_callback_test_LDADD = ../src/libCbc.la
 
@@ -1395,6 +1404,10 @@ bkclique-bench$(EXEEXT): $(bkclique_bench_OBJECTS) $(bkclique_bench_DEPENDENCIES
 	@rm -f bkclique-bench$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(bkclique_bench_OBJECTS) $(bkclique_bench_LDADD) $(LIBS)
 
+capi-io-test$(EXEEXT): $(capi_io_test_OBJECTS) $(capi_io_test_DEPENDENCIES) $(EXTRA_capi_io_test_DEPENDENCIES) 
+	@rm -f capi-io-test$(EXEEXT)
+	$(AM_V_CXXLD)$(CXXLINK) $(capi_io_test_OBJECTS) $(capi_io_test_LDADD) $(LIBS)
+
 cbc_validate_sol$(EXEEXT): $(cbc_validate_sol_OBJECTS) $(cbc_validate_sol_DEPENDENCIES) $(EXTRA_cbc_validate_sol_DEPENDENCIES) 
 	@rm -f cbc_validate_sol$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(cbc_validate_sol_OBJECTS) $(cbc_validate_sol_LDADD) $(LIBS)
@@ -1518,6 +1531,7 @@ distclean-compile:
 	-rm -f *.tab.c
 
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/bkclique-bench.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/capi-io-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/cbc_validate_sol.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/cbcmain1-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/clqext-bench.Po@am__quote@ # am--include-marker
@@ -1676,6 +1690,7 @@ clean-am: clean-generic clean-libtool clean-noinstPROGRAMS \
 
 distclean: distclean-am
 	-rm -f ./$(DEPDIR)/bkclique-bench.Po
+	-rm -f ./$(DEPDIR)/capi-io-test.Po
 	-rm -f ./$(DEPDIR)/cbc_validate_sol.Po
 	-rm -f ./$(DEPDIR)/cbcmain1-test.Po
 	-rm -f ./$(DEPDIR)/clqext-bench.Po
@@ -1751,6 +1766,7 @@ installcheck-am:
 
 maintainer-clean: maintainer-clean-am
 	-rm -f ./$(DEPDIR)/bkclique-bench.Po
+	-rm -f ./$(DEPDIR)/capi-io-test.Po
 	-rm -f ./$(DEPDIR)/cbc_validate_sol.Po
 	-rm -f ./$(DEPDIR)/cbcmain1-test.Po
 	-rm -f ./$(DEPDIR)/clqext-bench.Po

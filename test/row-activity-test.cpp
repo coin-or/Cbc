@@ -336,6 +336,45 @@ void testBestSolutionFeasibility()
 
 } // end anonymous namespace
 
+void testSOSWrite()
+{
+  // SOS sets added with Cbc_addSOS must be kept in written MPS and LP files.
+  // Minimize -x0 - 2 x1 with binary x0, x1 in one SOS1: the optimum is -2,
+  // but -3 if the SOS is lost.
+  printf("\n--- SOS kept by Cbc_writeMps()/Cbc_writeLp() ---\n");
+  Cbc_Model *model = Cbc_newModel();
+  int rowStarts[] = { 0, 2 };
+  int colIndices[] = { 0, 1 };
+  double weights[] = { 1.0, 2.0 };
+  Cbc_addCol(model, "x0", 0.0, 1.0, -1.0, 1, 0, NULL, NULL);
+  Cbc_addCol(model, "x1", 0.0, 1.0, -2.0, 1, 0, NULL, NULL);
+  Cbc_addSOS(model, 1, rowStarts, colIndices, weights, 1);
+  Cbc_writeMps(model, "sos-write");
+  Cbc_writeLp(model, "sos-write");
+  Cbc_deleteModel(model);
+
+  const std::string fileNames[] = {
+    Cbc_supportsGzip() ? "sos-write.mps.gz" : "sos-write.mps", "sos-write.lp"
+  };
+  for (int i = 0; i < 2; i++) {
+    const std::string &fileName = fileNames[i];
+    model = Cbc_newModel();
+    Cbc_setLogLevel(model, 0);
+    int errors = i == 0 ? Cbc_readMps(model, fileName.c_str()) : Cbc_readLp(model, fileName.c_str());
+    check(errors == 0, fileName + ": read back");
+    if (errors == 0) {
+      Cbc_solve(model);
+      check(Cbc_isProvenOptimal(model), fileName + ": proven optimal");
+      checkClose(Cbc_getObjValue(model), -2.0, 1e-6, fileName + ": objective with the SOS");
+      const double *x = Cbc_getColSolution(model);
+      checkClose(x[0], 0.0, 1e-6, fileName + ": x0");
+      checkClose(x[1], 1.0, 1e-6, fileName + ": x1");
+    }
+    Cbc_deleteModel(model);
+    remove(fileName.c_str());
+  }
+}
+
 int main(int argc, char **argv)
 {
   for (int i = 1; i < argc; i++) {
@@ -357,6 +396,7 @@ int main(int argc, char **argv)
   testLinearProgram();
   testMip();
   testMipMinimalSolutionPool();
+  testSOSWrite();
 
   printf("\n");
   if (g_failures) {

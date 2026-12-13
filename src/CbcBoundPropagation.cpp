@@ -22,6 +22,28 @@ extern OSILIB_EXPORT int debugNumberColumns;
 #include <string>
 #include <vector>
 
+namespace {
+// Two numerical safeguards for the bounds that propagation produces. Both
+// follow what ClpSimplex::tightenPrimalBounds and
+// CglPreProcess::tightenPrimalBounds already do (#842).
+//
+// A propagated bound larger than this in magnitude is not used: the old
+// bound (usually infinite) is kept. Such bounds are valid but useless, and
+// they ruin the LP: on the #668 model, propagation turned infinite bounds
+// on integer variables into finite ones up to 1e26, and the root LP then
+// came out "infeasible". ClpSimplex::tightenPrimalBounds keeps bounds above
+// 1e10 infinite for the same reason.
+const double hugePropagatedBound = 1.0e10;
+// A propagated bound on a continuous variable is written to the solver this
+// much looser (relative, at least absolute), never past the bound it had
+// before propagation and not for integer values. Propagation can shrink the
+// bounds to a box narrower than the LP's tolerances around a degenerate
+// feasible point, and the computed bounds can miss that point by rounding
+// error (small4 in #842: by 1e-14, and Clp then called the LP infeasible).
+// CglPreProcess::tightenPrimalBounds loosens its bounds by 1e-5 as well.
+const double continuousBoundMargin = 1.0e-5;
+} // namespace
+
 CbcBoundPropagation::CbcBoundPropagation()
   : nSingletonTightened_(0)
   , nSingletonFixed_(0)
@@ -224,6 +246,31 @@ bool CbcBoundPropagation::run(OsiSolverInterface *solver,
   // Working copies of bounds (updated after each round).
   curLB.assign(solver->getColLower(), solver->getColLower() + nCols);
   curUB.assign(solver->getColUpper(), solver->getColUpper() + nCols);
+  // Bounds before this phase, which the looser bounds written for continuous
+  // variables never go past.
+  const std::vector< double > startLB(curLB), startUB(curUB);
+
+  // The bound written to the solver for a propagated bound (see
+  // continuousBoundMargin). Integer variables, and values within 1e-9 of an
+  // integer, get the propagated bound itself (rounded outwards).
+  auto solverLower = [&](int col, double lb) {
+    if (solver->isInteger(col))
+      return lb;
+    const double nearest = std::floor(lb + 0.5);
+    if (std::fabs(lb - nearest) <= 1.0e-9)
+      return std::min(lb, nearest);
+    return std::max(startLB[col],
+      lb - continuousBoundMargin * std::max(1.0, std::fabs(lb)));
+  };
+  auto solverUpper = [&](int col, double ub) {
+    if (solver->isInteger(col))
+      return ub;
+    const double nearest = std::floor(ub + 0.5);
+    if (std::fabs(ub - nearest) <= 1.0e-9)
+      return std::max(ub, nearest);
+    return std::min(startUB[col],
+      ub + continuousBoundMargin * std::max(1.0, std::fabs(ub)));
+  };
 
   // Refresh colTypeBuf from current bounds before each round.
   // Cheaper than calling solver->getColType() and avoids stale-cache issues.
@@ -528,12 +575,34 @@ bool CbcBoundPropagation::run(OsiSolverInterface *solver,
     double sumAbsDeltaThisRound = 0.0;
     int worstCol = -1;
     double worstColDelta = 0.0;
-    for (const auto &p : bounds) {
+    // Entries that change nothing (after dropping huge bounds), counted
+    // separately for the binary fixings (the first nFixed entries) and the
+    // FBBT tightenings.
+    int nSameFixed = 0, nSameFBBT = 0;
+    int nHuge = 0; // huge bounds not used
+    for (int i = 0; i < nNew; ++i) {
+      const auto &p = bounds[i];
       const int col = static_cast< int >(p.first);
-      const double newLB = p.second.first;
-      const double newUB = p.second.second;
       const double oldLB = curLB[col];
       const double oldUB = curUB[col];
+      // Keep the old bound instead of a huge one (see hugePropagatedBound).
+      double newLB = p.second.first;
+      double newUB = p.second.second;
+      if (newLB != oldLB && std::fabs(newLB) > hugePropagatedBound) {
+        newLB = oldLB;
+        ++nHuge;
+      }
+      if (newUB != oldUB && std::fabs(newUB) > hugePropagatedBound) {
+        newUB = oldUB;
+        ++nHuge;
+      }
+      if (newLB == oldLB && newUB == oldUB) {
+        if (i < nFixed)
+          ++nSameFixed;
+        else
+          ++nSameFBBT;
+        continue;
+      }
       // Check BEFORE updating curLB/curUB so the lambda sees the old bounds.
       checkFixing(col, newLB, newUB, "propagation");
       // logLevel >= 3: trace every individual bound change with its delta, so
@@ -558,14 +627,29 @@ bool CbcBoundPropagation::run(OsiSolverInterface *solver,
       }
       curLB[col] = newLB;
       curUB[col] = newUB;
-      solver->setColLower(col, newLB);
-      solver->setColUpper(col, newUB);
+      if (newLB != oldLB)
+        solver->setColLower(col, solverLower(col, newLB));
+      if (newUB != oldUB)
+        solver->setColUpper(col, solverUpper(col, newUB));
       if (hasNonBinaryVars)
         changedBounds.push_back({ col, oldLB, oldUB, newLB, newUB });
     }
 
-    nBoundPropFixed_ += nFixed;
-    nFBBTTightened_ += nFBBT;
+    if (nSameFixed + nSameFBBT == nNew) {
+      // Nothing changed (only huge bounds were left): a fixpoint.
+      stopReason_ = ReachedFixpoint;
+      timeUsed_ = (useElapsed ? CoinGetTimeOfDay() : CoinCpuTime()) - t0;
+      if (logLevel >= 2) {
+        printf("  Bound propagation: fixpoint reached after %d round(s)"
+               " (%d huge bounds not used).\n",
+          nRoundsRun_, nHuge);
+        fflush(stdout);
+      }
+      break;
+    }
+
+    nBoundPropFixed_ += nFixed - nSameFixed;
+    nFBBTTightened_ += nFBBT - nSameFBBT;
 
     // Post-round single adjacency pass: update min-activity cache AND mark dirty rows.
     // Deferred until round >= 1 so fast 1-2 round problems never pay the build cost.
@@ -610,14 +694,17 @@ bool CbcBoundPropagation::run(OsiSolverInterface *solver,
 
     if (logLevel >= 2) {
       printf("  Bound propagation: round %d fixed %d vars, FBBT tightened %d"
-             " (total fixed %d).\n",
-        nRoundsRun_, nFixed, nFBBT, nBoundPropFixed_);
+             " (total fixed %d",
+        nRoundsRun_, nFixed - nSameFixed, nFBBT - nSameFBBT, nBoundPropFixed_);
+      if (nHuge)
+        printf("; %d huge bounds not used", nHuge);
+      printf(").\n");
       fflush(stdout);
     }
 
     // Divergence (positive-cycle) check — see the detailed rationale in the
     // setup block above where roundDeltaHistory/divergenceWindow are defined.
-    if (nFixed > 0) {
+    if (nFixed > nSameFixed) {
       // A genuine fixing changes the system meaningfully; any prior "no
       // decay" history is no longer a valid baseline for comparison.
       roundDeltaHistory.clear();

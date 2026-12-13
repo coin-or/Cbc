@@ -18,6 +18,10 @@
  * pseudo-random data) that takes many nodes with preprocessing, cuts and
  * heuristics off, so both limits stop the search before it is complete.
  *
+ * It also checks that the LP commands (-initialSolve, -dualSimplex,
+ * -primalSimplex, and -solve on an LP) report two small unbounded LPs as
+ * unbounded rather than optimal.
+ *
  * Usage: cbcmain1-test
  * Exit code: 0 = all checks passed, 1 = one or more checks failed.
  */
@@ -274,6 +278,70 @@ void testDirectionalFewest()
   }
 }
 
+/* Two small unbounded LPs (found by random testing), both unbounded along
+ * x0 -> -infinity:
+ *   0: min 3x0 + 2x1 + 2x2  s.t.  -x1 + x2 >= -3, 2x1 + 2x2 <= -4, x0 <= 6,
+ *      all variables free;
+ *   1: min 3x0 - 2x1 + 2x2  s.t.  -x0 - 2x2 >= 1, 2x1 + 2x2 >= 4, -x2 = -7,
+ *      x0, x1 free, x2 >= 0. */
+void loadUnboundedLp(OsiClpSolverInterface &solver, int which)
+{
+  const double inf = COIN_DBL_MAX;
+  const double rows[2][3][3] = {
+    { { 0.0, -1.0, 1.0 }, { 0.0, 2.0, 2.0 }, { 1.0, 0.0, 0.0 } },
+    { { -1.0, 0.0, -2.0 }, { 0.0, 2.0, 2.0 }, { 0.0, 0.0, -1.0 } }
+  };
+  const double costs[2][3] = { { 3.0, 2.0, 2.0 }, { 3.0, -2.0, 2.0 } };
+  const double rowLowers[2][3] = { { -3.0, -inf, -inf }, { 1.0, 4.0, -7.0 } };
+  const double rowUppers[2][3] = { { inf, -4.0, 6.0 }, { inf, inf, -7.0 } };
+  const double columnLower[2][3] = { { -inf, -inf, -inf }, { -inf, -inf, 0.0 } };
+  const double columnUpper[] = { inf, inf, inf };
+  CoinPackedMatrix matrix(false, 0, 0);
+  matrix.setDimensions(0, 3);
+  for (int i = 0; i < 3; i++) {
+    int index[3], count = 0;
+    double value[3];
+    for (int j = 0; j < 3; j++) {
+      if (rows[which][i][j]) {
+        index[count] = j;
+        value[count++] = rows[which][i][j];
+      }
+    }
+    matrix.appendRow(count, index, value);
+  }
+  solver.loadProblem(matrix, columnLower[which], columnUpper, costs[which],
+    rowLowers[which], rowUppers[which]);
+  solver.messageHandler()->setLogLevel(0);
+}
+
+/* The LP commands must report an unbounded LP as unbounded (status 0,
+ * secondary status 7). They used to set Clp's flag for running inside
+ * branch and bound (COIN_CBC_USING_CLP), with which the dual simplex method
+ * accepts a solution that is feasible only for its artificial bounds, and
+ * -initialSolve, -dualSimplex and -solve reported these LPs optimal with an
+ * objective of -4e10. */
+void testUnboundedLp()
+{
+  printf("unbounded LPs through the LP commands:\n");
+  const char *const commands[] = { "-initialSolve", "-dualSimplex",
+    "-primalSimplex", "-solve" };
+  for (int which = 0; which < 2; which++) {
+    for (const char *command : commands) {
+      OsiClpSolverInterface solver;
+      loadUnboundedLp(solver, which);
+      CbcModel model(solver);
+      CbcParameters parameters;
+      CbcMain0(model, parameters);
+      const char *argv[] = { "cbcmain1-test", "-log=0", command, "-quit" };
+      CbcMain1(4, argv, model, parameters);
+      char text[120];
+      sprintf(text, "LP %d, %s: unbounded (status %d, secondary %d)", which,
+        command, model.status(), model.secondaryStatus());
+      check(model.status() == 0 && model.secondaryStatus() == 7, text);
+    }
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -290,6 +358,7 @@ int main(int argc, char **argv)
   testLegacyNodeOrdering();
   testLegacyDiveSchedule();
   testDirectionalFewest();
+  testUnboundedLp();
   if (g_failures) {
     printf("%d check(s) failed\n", g_failures);
     return 1;

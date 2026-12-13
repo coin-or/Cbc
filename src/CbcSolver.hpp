@@ -607,6 +607,15 @@ public:
                             lets us pick the method). Pass -1 (the default)
                             to use the currently configured -lpMethod
                             (including auto/racing).
+      \param inBranchAndBound  True only for the root LP of branch and bound
+                            (solveInitialLp()). Clp is then told it runs
+                            inside Cbc (COIN_CBC_USING_CLP). That flag lets
+                            the dual simplex method accept a solution that is
+                            feasible only for its artificial bounds, which
+                            branch and bound handles, but which makes an LP
+                            command report an unbounded LP as optimal. The
+                            LP-only commands and Cbc_solveLinearProgram()
+                            leave it false, so the flag is cleared.
       \return 0  LP solve completed (racing winner or standard solve). Kept
                   as an int (rather than void) for interface stability with
                   existing callers, which historically also checked for a
@@ -614,7 +623,7 @@ public:
                   step now performed by preRootLPStrenghtening() instead.
   */
   int applyLpMethod(OsiClpSolverInterface *targetSolver = nullptr,
-    int forcedMethod = -1);
+    int forcedMethod = -1, bool inBranchAndBound = false);
 
   /** Install reoptMethod/reoptPertValue/reoptPresolve on a solver.
       Called after the initial LP; can also be called explicitly before

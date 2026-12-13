@@ -11762,7 +11762,9 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
   CbcModel &model = model_;
   // preProcessPointer removed — was always NULL (dead code)
   // saveSolver_ is a class member
-  CglPreProcess process;
+  // Preprocessing of the current solve; each solve gets a new one (see
+  // case CbcParam::BAB)
+  std::unique_ptr< CglPreProcess > process(new CglPreProcess);
   // Save a copy of input for unit testing
   // Could also be used for friendly error messages?
   saveInputQueue_ = inputQueue;
@@ -13677,6 +13679,10 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             break;
           }
           startSolveFromUserModel();
+          // The last solve's CglPreProcess holds its cut generators (preprocess()
+          // adds new ones each time) and its models. Its CglProbing, sized for that
+          // solve's model, would write past its arrays on a larger one.
+          process.reset(new CglPreProcess);
           printParamChanges();
 #ifdef CBC_CLUMSY_CODING
           parameters.setModel(&model_);
@@ -14039,7 +14045,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             }
           }
           if (preProcess && cbcParamCode == CbcParam::BAB) {
-            int ppStatus = preprocess(process, clpSolver, lpSolver,
+            int ppStatus = preprocess(*process, clpSolver, lpSolver,
               originalSolver, statistics, returnCode, callBack, info,
               truncateColumns, truncateRows, redoSOS,
               truncatedRhsLower, truncatedRhsUpper, newPriorities,
@@ -14052,20 +14058,20 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           }
 
           {
-            int rc = babPostPreprocessCleanup(process, twomirGen,
+            int rc = babPostPreprocessCleanup(*process, twomirGen,
               preprocHandler, preprocStart, statistics);
             if (rc == 1)
               break;
           }
           int testOsiOptions = 0;
           babConfigureSearchModel(cbcParamCode, clpSolver, lpSolver,
-            process, storedAmpl, saveCoinModel, saveTightenedModel,
+            *process, storedAmpl, saveCoinModel, saveTightenedModel,
             bkPivotingStrategy, newPriorities, testOsiOptions, integersOK,
             info);
           {
             int rc = babExecuteSearchAndPostprocess(cbcParamCode,
               cbcLogLevel, testOsiOptions, clpSolver, lpSolver,
-              originalSolver, process, storedAmpl, statistics, time1,
+              originalSolver, *process, storedAmpl, statistics, time1,
               time1Elapsed, time2, totalTime, truncateColumns,
               truncateRows, redoSOS, truncatedRhsLower, truncatedRhsUpper,
               newPriorities, integersOK, numberOriginalColumns, returnCode,

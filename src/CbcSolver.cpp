@@ -3852,6 +3852,7 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
       lpSolver->setObjectiveOffset(objScale * lpSolver->objectiveOffset());
     }
     goodModel_ = true;
+    forgetPreviousSolve();
     CbcOutput::printProblemSummary(model_, *clpSolver, &importHandler);
     lpSolver->createStatus();
     // See if sos
@@ -3939,6 +3940,7 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
 #else
     lengthName_ = 0;
     goodModel_ = true;
+    forgetPreviousSolve();
     CbcOutput::printProblemSummary(model_, *model_.solver());
 #endif
     double time2 = CoinCpuTime();
@@ -7885,6 +7887,55 @@ int CbcSolver::runCheckSolution(CbcParam *cbcParam, std::deque< std::string > &i
   buffer << ", obj=" << summary.objective << ")";
   printGeneralMessage(model_, buffer.str());
   return 0;
+}
+
+// Put back model_'s cutoff and its solver's dual objective limit as the last
+// solve found them, or apply a -cutoff given since. The last solve set both
+// from its solution, and a root LP that reaches the limit counts as
+// infeasible.
+void CbcSolver::restoreSolveStartCutoff()
+{
+  const double cutoffParam = parameters_[CbcParam::CUTOFF]->dblVal();
+  if (cutoffParam == solveStartCutoffParam_) {
+    model_.setDblParam(CbcModel::CbcCurrentCutoff, solveStartCutoff_);
+    model_.solver()->setDblParam(OsiDualObjectiveLimit, solveStartObjectiveLimit_);
+  } else {
+    model_.setCutoff(cutoffParam);
+  }
+}
+
+void CbcSolver::startSolveFromUserModel()
+{
+  OsiSolverInterface *solver = model_.solver();
+  const int numberColumns = solver->getNumCols();
+  if (solveStartSaved_ && static_cast< int >(solveStartLower_.size()) == numberColumns) {
+    // The last solve's postprocessing fixed the integer variables at its
+    // solution, and its bound propagation tightened others. Solve the model
+    // the user gave, with the last solution as the incumbent to start from.
+    for (int i = 0; i < numberColumns; i++)
+      solver->setColBounds(i, solveStartLower_[i], solveStartUpper_[i]);
+    restoreSolveStartCutoff();
+  }
+  solveStartSaved_ = true;
+  solveStartLower_.assign(solver->getColLower(), solver->getColLower() + numberColumns);
+  solveStartUpper_.assign(solver->getColUpper(), solver->getColUpper() + numberColumns);
+  solveStartCutoff_ = model_.getCutoff();
+  solver->getDblParam(OsiDualObjectiveLimit, solveStartObjectiveLimit_);
+  solveStartCutoffParam_ = parameters_[CbcParam::CUTOFF]->dblVal();
+}
+
+void CbcSolver::forgetPreviousSolve()
+{
+  if (!solveStartSaved_)
+    return;
+  restoreSolveStartCutoff();
+  solveStartSaved_ = false;
+  solveStartLower_.clear();
+  solveStartUpper_.clear();
+  // The solution belongs to the old model
+  model_.deleteSolutions();
+  model_.setMinimizationObjValue(COIN_DBL_MAX);
+  model_.setSolutionCount(0);
 }
 
 // New first phase of the BAB pipeline, extracted out of applyLpMethod()
@@ -13625,6 +13676,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             printGeneralWarning(model_, "** Current model not valid\n");
             break;
           }
+          startSolveFromUserModel();
           printParamChanges();
 #ifdef CBC_CLUMSY_CODING
           parameters.setModel(&model_);
@@ -14864,6 +14916,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           int status = lpSolver->restoreModel(fileName.c_str());
           if (!status) {
             goodModel = true;
+            forgetPreviousSolve();
             CbcOutput::printProblemSummary(model_, *clpSolver);
             time2 = CoinCpuTime();
             totalTime += time2 - time1;

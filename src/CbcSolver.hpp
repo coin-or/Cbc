@@ -358,6 +358,25 @@ protected:
   /// Reference solution values loaded via -debug/-checkSolution, or NULL if unset
   double *debugValues_ = nullptr;
 
+  // --- What the last branch and bound started from ---
+  /*! A solve leaves its traces in model_: postprocessing fixes the integer
+      variables of model_'s solver at the solution, and the solution sets
+      model_'s cutoff. So each solve saves the column bounds and the cutoff
+      it starts from, and the next solve of the same model starts from them
+      again (see CbcSolver::startSolveFromUserModel()). */
+  bool solveStartSaved_ = false;
+  /// Column lower bounds of model_'s solver when the last solve started
+  std::vector< double > solveStartLower_;
+  /// Column upper bounds of model_'s solver when the last solve started
+  std::vector< double > solveStartUpper_;
+  /// model_'s cutoff when the last solve started
+  double solveStartCutoff_ = 0.0;
+  /// The dual objective limit of model_'s solver when the last solve started
+  double solveStartObjectiveLimit_ = 0.0;
+  /// The cutoff parameter when the last solve started, to tell whether
+  /// -cutoff was given since
+  double solveStartCutoffParam_ = 0.0;
+
   // --- Statistics ---
   /*! Solve statistics. Lives with the per-run state rather than the
       copied options because it owns three raw arrays (number_cuts,
@@ -982,6 +1001,23 @@ private:
   int runSolveContinuous(int forcedMethod,
     int callBack(CbcModel *currentSolver, int whereFrom), ampl_info *info,
     int &returnCode);
+
+  /** Start of each branch and bound. If an earlier solve of the same model
+      has run, put back the column bounds of model_'s solver and the cutoff
+      that solve started from (a cutoff given since wins). model_ keeps that
+      solve's solution, which this solve starts from. Then save the bounds
+      and cutoff for the next solve.
+  */
+  void startSolveFromUserModel();
+
+  /** A new model was read: forget what startSolveFromUserModel() saved, and
+      the solution and cutoff that the last solve left for the old model.
+  */
+  void forgetPreviousSolve();
+
+  /** Put back the cutoff and dual objective limit saved by
+      startSolveFromUserModel(), or apply a -cutoff given since. */
+  void restoreSolveStartCutoff();
 
   /** Handle the new first phase of the BAB pipeline: bound propagation +
       clique merging "before" (via preRootLPStrenghtening()), gated by the

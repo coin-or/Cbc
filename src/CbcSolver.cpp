@@ -3997,7 +3997,7 @@ int CbcSolver::preprocess(
   // BAB-local variables
   int &truncateColumns, int &truncateRows,
   bool &redoSOS, double *&truncatedRhsLower, double *&truncatedRhsUpper,
-  int *&newPriorities, bool integersOK, int numberOriginalColumns,
+  int *&newPriorities, bool &integersOK, int numberOriginalColumns,
   CbcPreprocHandler *&preprocHandler, double &preprocStart)
 {
   std::ostringstream buffer;
@@ -4512,7 +4512,11 @@ int CbcSolver::preprocess(
       *saveSolver_, translate[preProcess_], numberPasses,
       tunePreProcess_);
 #endif
-    integersOK = false; // We need to redo if CbcObjects exist
+    // We need to redo if CbcObjects exist: the caller then rebuilds the
+    // integer objects on the preprocessed model (#579). Objects added before
+    // babModel_ gets that model -- the lot-sizing objects below make
+    // addObjects() create integer objects first -- are on the original one.
+    integersOK = false;
     // Tell solver we are not in Branch and Cut
     saveSolver_->setHintParam(OsiDoInBranchAndCut, false,
       OsiHintDo);

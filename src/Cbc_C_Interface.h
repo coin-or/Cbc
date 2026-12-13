@@ -840,6 +840,10 @@ CBCLIB_EXPORT void CBC_LINKAGE Cbc_updateConflictGraph( Cbc_Model *model );
 
 /** @brief Read an MPS file from the given filename 
   * 
+  * If the file can't be read under the name given, and the name has no
+  * extension, ".mps" is added (and ".gz" or ".bz2" if that is what exists),
+  * so that a file written by Cbc_writeMps(model, name) reads back.
+  *
   * @param model problem object
   * @param fileName file name 
   **/
@@ -891,6 +895,9 @@ Cbc_readBasis(Cbc_Model *model, const char *filename);
 
 
 /** @brief Write an MPS file from the given filename 
+  *
+  * The file is named fileName.mps, or fileName.mps.gz when CoinUtils was
+  * built with zlib.
   *
   * @param model problem object
   * @param fileName file name 
@@ -1352,7 +1359,9 @@ Cbc_solve(Cbc_Model *model);
  * (see Cbc_setParam()).
  *
  * @param model problem object
- * @return 0=optimal, 1=stopped, 2=infeasible, 3=unbounded
+ * @return 0=optimal, 1=stopped, 2=infeasible, 3=unbounded, -1=not solved
+ *   (no problem loaded, or the reoptimization settings were rejected;
+ *   Cbc_isAbandoned() is then true for an empty model)
  **/
 CBCLIB_EXPORT int CBC_LINKAGE
 Cbc_solveLinearProgram(Cbc_Model *model);

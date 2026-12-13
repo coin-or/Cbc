@@ -2830,6 +2830,21 @@ void CbcModel::branchAndBound(int doStatistics)
       if (switchOff)
         fastNodeDepth_ = -1;
     }
+    if ((moreSpecialOptions2_ & 65536) != 0
+      && (fastNodeDepth_ != -1 || (moreSpecialOptions_ & 33554432) != 0)) {
+      /* Lazy constraints (cut generators called at solutions). The mini
+         branch and bound (CbcGeneralDepth, ClpSimplex::fathomMany) searches
+         in Clp without them: it takes an integer point that a lazy
+         constraint cuts off as its incumbent and prunes the rest of the
+         subtree against it. setBestSolution() rejects the point afterwards,
+         but the pruned part is lost, and a worse solution can end up
+         reported as optimal. So switch it off, as for SOS above. */
+      fastNodeDepth_ = -1;
+      moreSpecialOptions_ &= ~33554432; // no diving
+      handler_->message(CBC_GENERAL, messages_)
+        << "Mini branch and bound switched off (lazy constraints)"
+        << CoinMessageEol;
+    }
   }
   // Save objective (just so user can access it)
   originalContinuousObjective_ = solver_->getObjValue() * solver_->getObjSenseInCbc();

@@ -136,8 +136,9 @@ private:
 // ---------------------------------------------------------------------------
 
 /** Temporarily installed on the ClpSimplex model before readMps/readLp.
- *  Captures parse-error messages (detail=0, external numbers 3001-3006,
- *  6001-6005) and suppresses their immediate raw output.  The caller
+ *  Captures parse messages (external numbers 3001-3008, 6001-6005; 3007 is
+ *  CoinLpIO's warnings, with the line number of a parse error) and
+ *  suppresses their immediate raw output.  The caller
  *  retrieves the captured list and displays it in the new formatted style.
  *
  *  At most MAX_STORED individual messages are stored; the total count is

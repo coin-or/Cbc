@@ -996,10 +996,15 @@ Cbc_maxNameLength(Cbc_Model *model);
  * This is the preferred parameter-setting function. It replaces the
  * need for Cbc_setIntParam/Cbc_setDblParam for most use cases.
  *
+ * A command-line action (e.g. "solve", "dualSimplex") is not a parameter
+ * and takes no value: an action given a value is not stored, and a
+ * warning is printed.
+ *
  * @param model problem object
  * @param name parameter name (e.g. "cuts", "sec", "gomory")
  * @param value parameter value as string (e.g. "off", "300", "ifmove")
- * @return 0 on success, 1 if name is NULL/empty
+ * @return 0 on success, 1 if name is NULL/empty or the value is not
+ *         stored (see above)
  **/
 CBCLIB_EXPORT int CBC_LINKAGE
 Cbc_setParam(Cbc_Model *model, const char *name, const char *value);
@@ -1019,7 +1024,8 @@ Cbc_getParam(Cbc_Model *model, const char *name, char *value, int maxLen);
  *
  * Stores the parameter for later use when Cbc_solve() is called.
  * No validation is performed — use Cbc_setParam() instead for
- * immediate validation.
+ * immediate validation. An action given a value (e.g. "solve" set to
+ * "dualSimplex") is not stored, with a warning, as in Cbc_setParam().
  *
  * @param model problem object
  * @param name parameter name, e.g. cuts

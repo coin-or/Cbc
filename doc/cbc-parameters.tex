@@ -2902,7 +2902,7 @@ Sets the file name used by writeFeatures. If name is not specified the previous 
 
 sets file name for writing out statistics
 
-This sets the file that writeStatistics appends statistics to; it writes nothing itself, so for example use 'cbc model.mps -csvStatistics r.csv -solve -writeStatistics'. If name is not specified, the previous value will be used. This is initialized to 'stats.csv'. writeStatistics adds a header line if the file does not exist yet.
+This sets the file that writeStatistics appends statistics to. Once a solve has finished, it also appends them itself, as in 2.10: 'cbc model.mps -solve -csvStatistics r.csv' and 'cbc model.mps -csvStatistics r.csv -solve -writeStatistics' each write one line (use one or the other, not both after the solve). If name is not specified, the previous value will be used. This is initialized to 'stats.csv'. A header line is added if the file does not exist yet.
 
 \subsection*{\texttt{-exportFile} \ptag{gray!60!black}{FILE}}
 \addcontentsline{toc}{subsection}{\texttt{-exportFile} \ptag{gray!60!black}{FILE}}

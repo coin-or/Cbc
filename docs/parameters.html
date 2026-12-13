@@ -2006,7 +2006,7 @@ All features are computed in O(nz) time.</p></div>
 </details>
 <details class="param" data-search="csvstatistics sets file name for writing out statistics">
   <summary><span class="pname"><code>-csvStatistics</code></span><span class="badge badge-file">File</span><span class="pshort">sets file name for writing out statistics</span></summary>
-  <div class="pbody"><p class="plong">This sets the file that writeStatistics appends statistics to; it writes nothing itself, so for example use &#x27;cbc model.mps -csvStatistics r.csv -solve -writeStatistics&#x27;. If name is not specified, the previous value will be used. This is initialized to &#x27;stats.csv&#x27;. writeStatistics adds a header line if the file does not exist yet.</p></div>
+  <div class="pbody"><p class="plong">This sets the file that writeStatistics appends statistics to. Once a solve has finished, it also appends them itself, as in 2.10: &#x27;cbc model.mps -solve -csvStatistics r.csv&#x27; and &#x27;cbc model.mps -csvStatistics r.csv -solve -writeStatistics&#x27; each write one line (use one or the other, not both after the solve). If name is not specified, the previous value will be used. This is initialized to &#x27;stats.csv&#x27;. A header line is added if the file does not exist yet.</p></div>
 </details>
 <details class="param" data-search="exportfile sets name for file to export model to">
   <summary><span class="pname"><code>-exportFile</code></span><span class="badge badge-file">File</span><span class="pshort">sets name for file to export model to</span></summary>

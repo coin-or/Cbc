@@ -103,10 +103,11 @@ noinst_PROGRAMS = cbc_validate_sol$(EXEEXT) mip-c-solve$(EXEEXT) \
 	row-activity-test$(EXEEXT) final-bound-test$(EXEEXT) \
 	progress-callback-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
 	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) \
-	bkclique-bench$(EXEEXT) clqext-bench$(EXEEXT) \
-	zerohalf-bench$(EXEEXT) probing-bench$(EXEEXT) \
-	gomory-bench$(EXEEXT) lagomory-bench$(EXEEXT) \
-	landp-bench$(EXEEXT) twomir-bench$(EXEEXT) mir2-bench$(EXEEXT) \
+	sos-capi-test$(EXEEXT) bkclique-bench$(EXEEXT) \
+	clqext-bench$(EXEEXT) zerohalf-bench$(EXEEXT) \
+	probing-bench$(EXEEXT) gomory-bench$(EXEEXT) \
+	lagomory-bench$(EXEEXT) landp-bench$(EXEEXT) \
+	twomir-bench$(EXEEXT) mir2-bench$(EXEEXT) \
 	impclique-explore$(EXEEXT) impclique-bench$(EXEEXT) \
 	impclique-vs-clique-bench$(EXEEXT) \
 	impclique-real-bench$(EXEEXT) mip-root-replay$(EXEEXT) \
@@ -215,6 +216,9 @@ rowred_test_DEPENDENCIES = ../src/libCbc.la
 am_setparam_override_test_OBJECTS = setparam-override-test.$(OBJEXT)
 setparam_override_test_OBJECTS = $(am_setparam_override_test_OBJECTS)
 setparam_override_test_DEPENDENCIES = ../src/libCbc.la
+am_sos_capi_test_OBJECTS = sos-capi-test.$(OBJEXT)
+sos_capi_test_OBJECTS = $(am_sos_capi_test_OBJECTS)
+sos_capi_test_DEPENDENCIES = ../src/libCbc.la
 am_spp_grasp_bench_OBJECTS = spp-grasp-bench.$(OBJEXT)
 spp_grasp_bench_OBJECTS = $(am_spp_grasp_bench_OBJECTS)
 spp_grasp_bench_DEPENDENCIES = ../src/libCbc.la
@@ -257,8 +261,8 @@ am__depfiles_remade = ./$(DEPDIR)/bkclique-bench.Po \
 	./$(DEPDIR)/rins-bench.Po ./$(DEPDIR)/row-activity-test.Po \
 	./$(DEPDIR)/rowred-test.Po \
 	./$(DEPDIR)/setparam-override-test.Po \
-	./$(DEPDIR)/spp-grasp-bench.Po ./$(DEPDIR)/twomir-bench.Po \
-	./$(DEPDIR)/zerohalf-bench.Po
+	./$(DEPDIR)/sos-capi-test.Po ./$(DEPDIR)/spp-grasp-bench.Po \
+	./$(DEPDIR)/twomir-bench.Po ./$(DEPDIR)/zerohalf-bench.Po
 am__mv = mv -f
 CXXCOMPILE = $(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) \
 	$(AM_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS)
@@ -292,8 +296,9 @@ SOURCES = $(bkclique_bench_SOURCES) $(capi_io_test_SOURCES) \
 	$(oddwheel_bench_SOURCES) $(probing_bench_SOURCES) \
 	$(progress_callback_test_SOURCES) $(rins_bench_SOURCES) \
 	$(row_activity_test_SOURCES) $(rowred_test_SOURCES) \
-	$(setparam_override_test_SOURCES) $(spp_grasp_bench_SOURCES) \
-	$(twomir_bench_SOURCES) $(zerohalf_bench_SOURCES)
+	$(setparam_override_test_SOURCES) $(sos_capi_test_SOURCES) \
+	$(spp_grasp_bench_SOURCES) $(twomir_bench_SOURCES) \
+	$(zerohalf_bench_SOURCES)
 am__can_run_installinfo = \
   case $$AM_UPDATE_INFO_DIR in \
     n|no|NO) false;; \
@@ -496,7 +501,7 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 # available, a solve of p0033 with the cbc executable.
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
-	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT)
+	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT)
 
 cbc_validate_sol_SOURCES = cbc_validate_sol.cpp
 cbc_validate_sol_LDADD = ../src/libCbc.la
@@ -751,6 +756,17 @@ rowred_test_LDADD = ../src/libCbc.la
 # it). See `row-activity-test --help`.
 row_activity_test_SOURCES = row-activity-test.cpp
 row_activity_test_LDADD = ../src/libCbc.la
+
+########################################################################
+#
+# sos-capi-test: SOS sets added with Cbc_addSOS() in several calls survive
+# the growth of the C interface's SOS arrays (#363: sosType was reallocated
+# from sosRowStart, so both arrays shared one block). Adds 1026 sets in three
+# calls, the second of which makes the arrays grow, solves, checks the
+# optimum and the SOS1/SOS2 conditions, and deletes the model. One fast
+# in-process binary; no fixture data needed.
+sos_capi_test_SOURCES = sos-capi-test.cpp
+sos_capi_test_LDADD = ../src/libCbc.la
 
 ########################################################################
 #                What CbcMain1() leaves in the caller's model           #
@@ -1512,6 +1528,10 @@ setparam-override-test$(EXEEXT): $(setparam_override_test_OBJECTS) $(setparam_ov
 	@rm -f setparam-override-test$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(setparam_override_test_OBJECTS) $(setparam_override_test_LDADD) $(LIBS)
 
+sos-capi-test$(EXEEXT): $(sos_capi_test_OBJECTS) $(sos_capi_test_DEPENDENCIES) $(EXTRA_sos_capi_test_DEPENDENCIES) 
+	@rm -f sos-capi-test$(EXEEXT)
+	$(AM_V_CXXLD)$(CXXLINK) $(sos_capi_test_OBJECTS) $(sos_capi_test_LDADD) $(LIBS)
+
 spp-grasp-bench$(EXEEXT): $(spp_grasp_bench_OBJECTS) $(spp_grasp_bench_DEPENDENCIES) $(EXTRA_spp_grasp_bench_DEPENDENCIES) 
 	@rm -f spp-grasp-bench$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(spp_grasp_bench_OBJECTS) $(spp_grasp_bench_LDADD) $(LIBS)
@@ -1558,6 +1578,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/row-activity-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/rowred-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/setparam-override-test.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/sos-capi-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/spp-grasp-bench.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/twomir-bench.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/zerohalf-bench.Po@am__quote@ # am--include-marker
@@ -1717,6 +1738,7 @@ distclean: distclean-am
 	-rm -f ./$(DEPDIR)/row-activity-test.Po
 	-rm -f ./$(DEPDIR)/rowred-test.Po
 	-rm -f ./$(DEPDIR)/setparam-override-test.Po
+	-rm -f ./$(DEPDIR)/sos-capi-test.Po
 	-rm -f ./$(DEPDIR)/spp-grasp-bench.Po
 	-rm -f ./$(DEPDIR)/twomir-bench.Po
 	-rm -f ./$(DEPDIR)/zerohalf-bench.Po
@@ -1793,6 +1815,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f ./$(DEPDIR)/row-activity-test.Po
 	-rm -f ./$(DEPDIR)/rowred-test.Po
 	-rm -f ./$(DEPDIR)/setparam-override-test.Po
+	-rm -f ./$(DEPDIR)/sos-capi-test.Po
 	-rm -f ./$(DEPDIR)/spp-grasp-bench.Po
 	-rm -f ./$(DEPDIR)/twomir-bench.Po
 	-rm -f ./$(DEPDIR)/zerohalf-bench.Po

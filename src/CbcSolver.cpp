@@ -12314,7 +12314,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
 #endif
       // TODO: See what's going on with these free-standing parameters
       initialPumpTune_ = 1005043;
-      tunePreProcess = 6; // should be 6|512 (but fails make test fix test!);
+      tunePreProcess = 6|512; // hopefully mip-start test now OK);
       probingMode = CbcParameters::CGIfMove;
       parameters[CbcParam::DIVEOPT]->setVal(2);
       // Only apply the strategy default for FPUMPITS if the user hasn't set it

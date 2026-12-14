@@ -971,7 +971,7 @@ public:
   {
     return originalColumns_;
   }
-  /// Set original columns as created by preprocessing
+  /// Set original columns as created by preprocessing (NULL clears them)
   void setOriginalColumns(const int *originalColumns,
     int numberGood = COIN_INT_MAX);
   /// Create conflict cut (well - most of)

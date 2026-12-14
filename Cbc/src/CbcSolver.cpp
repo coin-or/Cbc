@@ -362,6 +362,21 @@ static int numberPrintingColumns(const OsiSolverInterface * solver)
 #endif
 }
 
+// An import or restore replaces the model. A solve leaves its solution, its
+// objective value and its mapping to the preprocessed model in model; they
+// belong to the old model, so drop them. The next solve copies model, and
+// the copy read the old arrays for the new number of columns (past their
+// end when the new model is larger). Also put back the cutoff the user set,
+// if any: the solve after an import ran without it.
+static void forgetPreviousSolve(CbcModel &model, double userCutoff)
+{
+  model.deleteSolutions();
+  model.setMinimizationObjValue(COIN_DBL_MAX);
+  model.setSolutionCount(0);
+  model.setOriginalColumns(NULL);
+  model.setCutoff(userCutoff < 1.0e50 ? userCutoff : 1.0e100);
+}
+
 /*
   CbcSolver class definitions
 */
@@ -8523,6 +8538,7 @@ int CbcMain1(int argc, const char *argv[],
                 lengthName = 0;
                 goodModel = true;
 #endif
+                forgetPreviousSolve(model_, parameters_[whichParam(CBC_PARAM_DBL_CUTOFF, parameters_)].doubleValue());
                 time2 = useCpuTime ? CoinCpuTime() : CoinGetTimeOfDay();
 #ifdef COIN_HAS_ASL
                 totalTime += time2 - time1;
@@ -9556,6 +9572,7 @@ int CbcMain1(int argc, const char *argv[],
               int status = lpSolver->restoreModel(fileName.c_str());
               if (!status) {
                 goodModel = true;
+                forgetPreviousSolve(model_, parameters_[whichParam(CBC_PARAM_DBL_CUTOFF, parameters_)].doubleValue());
                 time2 = useCpuTime ? CoinCpuTime() : CoinGetTimeOfDay();
 #ifdef COIN_HAS_ASL
                 totalTime += time2 - time1;

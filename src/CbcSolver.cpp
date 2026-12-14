@@ -6968,7 +6968,9 @@ void CbcSolver::writeSolution(int cbcParamCode,
   char **masks = NULL;
   if (doMask) {
     int nAst = 0;
-    const char *pMask2 = parameters_[CbcParam::PRINTMASK]->strVal().c_str();
+    // strVal() returns a copy: keep it alive while pMask2 points into it
+    const std::string printMask = parameters_[CbcParam::PRINTMASK]->strVal();
+    const char *pMask2 = printMask.c_str();
     char pMask[100];
     size_t iChar;
     size_t lengthMask = strlen(pMask2);
@@ -15194,7 +15196,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
 int cbcReadAmpl(ampl_info *info, int argc, char **argv, CbcModel &model)
 {
   OsiSolverInterface *solver = model.solver();
-  memset(info, 0, sizeof(info));
+  memset(info, 0, sizeof(*info));
   if (argc > 2 && !strcmp(argv[2], "-AMPL")) {
     // see if log in list
     bool noPrinting = true;

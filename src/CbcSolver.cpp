@@ -3105,6 +3105,7 @@ CbcSolver::~CbcSolver()
   delete[] cutGenerator_;
   delete[] statusUserFunction_;
   delete originalSolver_;
+  delete userRowsSolver_;
   delete originalCoinModel_;
   delete callBack_;
   // Per-run allocations (babModel_, saveSolver_, the AMPL/priority arrays,
@@ -3179,6 +3180,8 @@ CbcSolver &CbcSolver::operator=(const CbcSolver &rhs)
     statusUserFunction_ = nullptr;
     delete originalSolver_;
     originalSolver_ = nullptr;
+    delete userRowsSolver_;
+    userRowsSolver_ = nullptr;
     delete originalCoinModel_;
     originalCoinModel_ = nullptr;
     delete callBack_;
@@ -5540,7 +5543,11 @@ int CbcSolver::postprocess(
       // full pre-LP-presolve model (originalSolver_) when available, because
       // the LP solve dropping redundant rows from model_.solver() can hide
       // constraint violations in those rows.
-      OsiClpSolverInterface *fullModel = originalSolver_ ? originalSolver_ : getClpSolver(originalSolver);
+      // userRowsSolver_ is the user's model before the pre-root steps
+      // changed its rows (see run()); check against it when there is one.
+      OsiClpSolverInterface *fullModel = originalSolver_ ? originalSolver_
+        : userRowsSolver_ ? userRowsSolver_
+                          : getClpSolver(originalSolver);
       // saveSolverFeasible tracks whether saveSolver_'s current solution is
       // already row/bound-feasible for the full original model. It is
       // (re)computed before and, if the repair pass ran, after that pass, so
@@ -5906,6 +5913,9 @@ int CbcSolver::postprocess(
   // Under normal builds (UNSAFE_FOR_LAZY_CUTS not defined), changed is always NULL
   // and numberChanged (outer) is always 0, so this block is a no-op.
   // If UNSAFE_FOR_LAZY_CUTS support is needed, pass them as parameters.
+  // The user's rows back before the row activities are computed below, so
+  // that the solution file shows the user's rows (see userRowsSolver_).
+  restoreUserRows(originalSolver);
 #endif
   if (cbcParamCode == CbcParam::BAB) {
 #ifndef CBC_OTHER_SOLVER
@@ -7922,6 +7932,57 @@ int CbcSolver::babPreRootLPStrenghtening(int logLevel, int cbcLogLevel)
     return 2;
   }
   return 0;
+}
+
+// Puts the user's rows back into solver once a solve is over; see
+// userRowsSolver_. The columns are the same (the pre-root steps change only
+// rows and bounds), so the column solution stays valid for the restored rows.
+void CbcSolver::restoreUserRows(OsiClpSolverInterface *solver)
+{
+  OsiClpSolverInterface *user = userRowsSolver_;
+  if (!user)
+    return;
+  userRowsSolver_ = nullptr;
+  if (solver && solver->getNumCols() == user->getNumCols()) {
+    // Changing the rows makes Clp's status unknown; the solution file
+    // reports it, so keep what the solve left
+    ClpSimplex *lp = solver->getModelPtr();
+    const int status = lp->status();
+    const int secondaryStatus = lp->secondaryStatus();
+    const double objectiveValue = lp->objectiveValue();
+    const int numberRows = solver->getNumRows();
+    std::vector< int > which(numberRows);
+    for (int i = 0; i < numberRows; i++)
+      which[i] = i;
+    if (numberRows)
+      solver->deleteRows(numberRows, which.data());
+    const int numberUserRows = user->getNumRows();
+    if (numberUserRows) {
+      CoinPackedMatrix byRow(*user->getMatrixByRow());
+      byRow.removeGaps();
+      solver->addRows(numberUserRows, byRow.getVectorStarts(),
+        byRow.getIndices(), byRow.getElements(),
+        user->getRowLower(), user->getRowUpper());
+    }
+    const ClpSimplex *userLp = user->getModelPtr();
+    if (userLp->lengthNames()
+      && static_cast< int >(userLp->rowNames()->size()) >= numberUserRows)
+      lp->copyRowNames(*userLp->rowNames(), 0, numberUserRows);
+    // Row activities of the restored rows at the current column solution.
+    // The row duals belonged to the changed rows, so there are none.
+    double *rowActivity = lp->primalRowSolution();
+    const double *columnSolution = lp->primalColumnSolution();
+    if (rowActivity && columnSolution) {
+      CoinZeroN(rowActivity, numberUserRows);
+      lp->clpMatrix()->times(1.0, columnSolution, rowActivity);
+    }
+    if (lp->dualRowSolution())
+      CoinZeroN(lp->dualRowSolution(), numberUserRows);
+    lp->setProblemStatus(status);
+    lp->setSecondaryStatus(secondaryStatus);
+    lp->setObjectiveValue(objectiveValue);
+  }
+  delete user;
 }
 
 #if !defined(CBC_OTHER_SOLVER) && defined(COIN_HAS_LINK)
@@ -12280,6 +12341,10 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
     }
 
     while (1) {
+      // A solve that stopped before postprocessing leaves the rows changed by
+      // its pre-root steps: put the user's rows back before the next command.
+      if (userRowsSolver_)
+        restoreUserRows(getClpSolver(model_.solver()));
       // Reset time
       time1 = CoinCpuTime();
       time1Elapsed = CoinGetTimeOfDay();
@@ -13624,9 +13689,36 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           int *newPriorities = NULL;
           int returnCode = 0;
           {
+            // The pre-root steps change the rows of model_'s solver, the
+            // user's model, in place. Keep a copy, to put the user's rows
+            // back once the solve is over (restoreUserRows()) and to check
+            // the solution against (postprocess()).
+            delete userRowsSolver_;
+            userRowsSolver_ = nullptr;
+            OsiClpSolverInterface *userSolver = getClpSolver(model_.solver());
+            if (userSolver && parameters_[CbcParam::PREROOTLPSTRENGTHENING]->modeVal())
+              userRowsSolver_ = dynamic_cast< OsiClpSolverInterface * >(userSolver->clone());
             int rc = babPreRootLPStrenghtening(logLevel, cbcLogLevel);
-            if (rc == 2)
+            if (userRowsSolver_) {
+              // Keep the copy only if a row changed (bounds may change too,
+              // but only by tightening, which no solution can violate).
+              bool rowsChanged = userRowsSolver_->getNumRows() != userSolver->getNumRows();
+              const int numberRows = userSolver->getNumRows();
+              for (int i = 0; i < numberRows && !rowsChanged; i++)
+                rowsChanged = userRowsSolver_->getRowLower()[i] != userSolver->getRowLower()[i]
+                  || userRowsSolver_->getRowUpper()[i] != userSolver->getRowUpper()[i];
+              if (!rowsChanged)
+                rowsChanged = !userRowsSolver_->getMatrixByCol()->isEquivalent(
+                  *userSolver->getMatrixByCol());
+              if (!rowsChanged) {
+                delete userRowsSolver_;
+                userRowsSolver_ = nullptr;
+              }
+            }
+            if (rc == 2) {
+              restoreUserRows(userSolver);
               continue;
+            }
           }
           {
             bool nativePreLp = false;

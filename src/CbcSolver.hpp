@@ -815,6 +815,14 @@ private:
   int *statusUserFunction_ = nullptr;
   /// Original solver (will contain output solutions)
   OsiClpSolverInterface *originalSolver_ = nullptr;
+  /** The user's model as it was before the pre-root steps of a solve
+      (preRootLPStrenghtening()) changed the rows of model_'s solver in place:
+      coefficient strengthening, clique strengthening and row reductions.
+      restoreUserRows() puts those rows back once the solve is over, so that
+      the solution file and later commands see the user's rows; postprocess()
+      checks the solution against it. NULL when no solve is running or the
+      pre-root steps left the rows as they were. */
+  OsiClpSolverInterface *userRowsSolver_ = nullptr;
   /// Original CoinModel
   CoinModel *originalCoinModel_ = nullptr;
   /// Cut generators
@@ -987,6 +995,12 @@ private:
               (infeasibility proved)
   */
   int babPreRootLPStrenghtening(int logLevel, int cbcLogLevel);
+
+  /** Put the user's rows (userRowsSolver_) back into \p solver, recompute the
+      row activities from its column solution and set the row duals to zero
+      (they belonged to the changed rows). Deletes userRowsSolver_. Does
+      nothing if there is no saved copy. */
+  void restoreUserRows(OsiClpSolverInterface *solver);
 
   /** Handle the setup + root-LP-relaxation portion of the BAB action:
       cutoff sign flip, printout hints, the legacy OsiSolverLink/quadratic

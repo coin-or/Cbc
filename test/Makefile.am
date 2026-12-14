@@ -21,7 +21,8 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
-	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT)
+	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT) \
+	preprocess-optimum-test$(EXEEXT)
 
 test: $(QUICK_TESTS)
 	@for t in $(QUICK_TESTS); do \
@@ -72,6 +73,7 @@ sanity-test: cbc_validate_sol$(EXEEXT)
 noinst_PROGRAMS = cbc_validate_sol mip-c-solve mip-debug-cuts lp-relaxation-test \
 	lazy-constraint-test mipstart-test coefstr-test rowred-test row-activity-test final-bound-test progress-callback-test \
 	cbcmain1-test setparam-override-test capi-io-test sos-capi-test \
+	preprocess-optimum-test \
 	bkclique-bench clqext-bench zerohalf-bench probing-bench gomory-bench \
 	lagomory-bench landp-bench \
 	twomir-bench mir2-bench impclique-explore impclique-bench impclique-vs-clique-bench \
@@ -384,6 +386,22 @@ sos_capi_test_LDADD = ../src/libCbc.la
 cbcmain1_test_SOURCES = cbcmain1-test.cpp
 
 cbcmain1_test_LDADD = ../src/libCbc.la
+
+########################################################################
+#           Optimum after the default preprocessing (regressions)       #
+########################################################################
+#
+# preprocess-optimum-test: small models, built in-process, whose optimum
+# the default preprocessing got wrong, solved through CbcMain1() and checked
+# against the known optimum (status, objective, and the returned solution's
+# rows, bounds, integrality and SOS conditions). Covers a CoinUtils presolve
+# step for rows of singleton columns that ignored the costs (turned on by
+# -tunePreProcess 512, part of the default) and Clp tightenBounds fixing SOS
+# members in CglPreProcess. No fixture data needed.
+
+preprocess_optimum_test_SOURCES = preprocess-optimum-test.cpp
+
+preprocess_optimum_test_LDADD = ../src/libCbc.la
 
 ########################################################################
 #          Clique separation / extension offline benchmarks            #

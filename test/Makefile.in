@@ -103,11 +103,11 @@ noinst_PROGRAMS = cbc_validate_sol$(EXEEXT) mip-c-solve$(EXEEXT) \
 	row-activity-test$(EXEEXT) final-bound-test$(EXEEXT) \
 	progress-callback-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
 	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) \
-	sos-capi-test$(EXEEXT) bkclique-bench$(EXEEXT) \
-	clqext-bench$(EXEEXT) zerohalf-bench$(EXEEXT) \
-	probing-bench$(EXEEXT) gomory-bench$(EXEEXT) \
-	lagomory-bench$(EXEEXT) landp-bench$(EXEEXT) \
-	twomir-bench$(EXEEXT) mir2-bench$(EXEEXT) \
+	sos-capi-test$(EXEEXT) preprocess-optimum-test$(EXEEXT) \
+	bkclique-bench$(EXEEXT) clqext-bench$(EXEEXT) \
+	zerohalf-bench$(EXEEXT) probing-bench$(EXEEXT) \
+	gomory-bench$(EXEEXT) lagomory-bench$(EXEEXT) \
+	landp-bench$(EXEEXT) twomir-bench$(EXEEXT) mir2-bench$(EXEEXT) \
 	impclique-explore$(EXEEXT) impclique-bench$(EXEEXT) \
 	impclique-vs-clique-bench$(EXEEXT) \
 	impclique-real-bench$(EXEEXT) mip-root-replay$(EXEEXT) \
@@ -198,6 +198,11 @@ mir2_bench_DEPENDENCIES = ../src/libCbc.la
 am_oddwheel_bench_OBJECTS = oddwheel-bench.$(OBJEXT)
 oddwheel_bench_OBJECTS = $(am_oddwheel_bench_OBJECTS)
 oddwheel_bench_DEPENDENCIES = ../src/libCbc.la
+am_preprocess_optimum_test_OBJECTS =  \
+	preprocess-optimum-test.$(OBJEXT)
+preprocess_optimum_test_OBJECTS =  \
+	$(am_preprocess_optimum_test_OBJECTS)
+preprocess_optimum_test_DEPENDENCIES = ../src/libCbc.la
 am_probing_bench_OBJECTS = probing-bench.$(OBJEXT)
 probing_bench_OBJECTS = $(am_probing_bench_OBJECTS)
 probing_bench_DEPENDENCIES = ../src/libCbc.la
@@ -256,7 +261,9 @@ am__depfiles_remade = ./$(DEPDIR)/bkclique-bench.Po \
 	./$(DEPDIR)/lp-relaxation-test.Po ./$(DEPDIR)/mip-c-solve.Po \
 	./$(DEPDIR)/mip-debug-cuts.Po ./$(DEPDIR)/mip-root-replay.Po \
 	./$(DEPDIR)/mipstart-test.Po ./$(DEPDIR)/mir2-bench.Po \
-	./$(DEPDIR)/oddwheel-bench.Po ./$(DEPDIR)/probing-bench.Po \
+	./$(DEPDIR)/oddwheel-bench.Po \
+	./$(DEPDIR)/preprocess-optimum-test.Po \
+	./$(DEPDIR)/probing-bench.Po \
 	./$(DEPDIR)/progress-callback-test.Po \
 	./$(DEPDIR)/rins-bench.Po ./$(DEPDIR)/row-activity-test.Po \
 	./$(DEPDIR)/rowred-test.Po \
@@ -293,12 +300,12 @@ SOURCES = $(bkclique_bench_SOURCES) $(capi_io_test_SOURCES) \
 	$(lp_relaxation_test_SOURCES) $(mip_c_solve_SOURCES) \
 	$(mip_debug_cuts_SOURCES) $(mip_root_replay_SOURCES) \
 	$(mipstart_test_SOURCES) $(mir2_bench_SOURCES) \
-	$(oddwheel_bench_SOURCES) $(probing_bench_SOURCES) \
-	$(progress_callback_test_SOURCES) $(rins_bench_SOURCES) \
-	$(row_activity_test_SOURCES) $(rowred_test_SOURCES) \
-	$(setparam_override_test_SOURCES) $(sos_capi_test_SOURCES) \
-	$(spp_grasp_bench_SOURCES) $(twomir_bench_SOURCES) \
-	$(zerohalf_bench_SOURCES)
+	$(oddwheel_bench_SOURCES) $(preprocess_optimum_test_SOURCES) \
+	$(probing_bench_SOURCES) $(progress_callback_test_SOURCES) \
+	$(rins_bench_SOURCES) $(row_activity_test_SOURCES) \
+	$(rowred_test_SOURCES) $(setparam_override_test_SOURCES) \
+	$(sos_capi_test_SOURCES) $(spp_grasp_bench_SOURCES) \
+	$(twomir_bench_SOURCES) $(zerohalf_bench_SOURCES)
 am__can_run_installinfo = \
   case $$AM_UPDATE_INFO_DIR in \
     n|no|NO) false;; \
@@ -501,7 +508,8 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 # available, a solve of p0033 with the cbc executable.
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
-	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT)
+	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT) \
+	preprocess-optimum-test$(EXEEXT)
 
 cbc_validate_sol_SOURCES = cbc_validate_sol.cpp
 cbc_validate_sol_LDADD = ../src/libCbc.la
@@ -783,6 +791,20 @@ sos_capi_test_LDADD = ../src/libCbc.la
 # these on the caller's model. No fixture data needed.
 cbcmain1_test_SOURCES = cbcmain1-test.cpp
 cbcmain1_test_LDADD = ../src/libCbc.la
+
+########################################################################
+#           Optimum after the default preprocessing (regressions)       #
+########################################################################
+#
+# preprocess-optimum-test: small models, built in-process, whose optimum
+# the default preprocessing got wrong, solved through CbcMain1() and checked
+# against the known optimum (status, objective, and the returned solution's
+# rows, bounds, integrality and SOS conditions). Covers a CoinUtils presolve
+# step for rows of singleton columns that ignored the costs (turned on by
+# -tunePreProcess 512, part of the default) and Clp tightenBounds fixing SOS
+# members in CglPreProcess. No fixture data needed.
+preprocess_optimum_test_SOURCES = preprocess-optimum-test.cpp
+preprocess_optimum_test_LDADD = ../src/libCbc.la
 
 ########################################################################
 #          Clique separation / extension offline benchmarks            #
@@ -1504,6 +1526,10 @@ oddwheel-bench$(EXEEXT): $(oddwheel_bench_OBJECTS) $(oddwheel_bench_DEPENDENCIES
 	@rm -f oddwheel-bench$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(oddwheel_bench_OBJECTS) $(oddwheel_bench_LDADD) $(LIBS)
 
+preprocess-optimum-test$(EXEEXT): $(preprocess_optimum_test_OBJECTS) $(preprocess_optimum_test_DEPENDENCIES) $(EXTRA_preprocess_optimum_test_DEPENDENCIES) 
+	@rm -f preprocess-optimum-test$(EXEEXT)
+	$(AM_V_CXXLD)$(CXXLINK) $(preprocess_optimum_test_OBJECTS) $(preprocess_optimum_test_LDADD) $(LIBS)
+
 probing-bench$(EXEEXT): $(probing_bench_OBJECTS) $(probing_bench_DEPENDENCIES) $(EXTRA_probing_bench_DEPENDENCIES) 
 	@rm -f probing-bench$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(probing_bench_OBJECTS) $(probing_bench_LDADD) $(LIBS)
@@ -1572,6 +1598,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/mipstart-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/mir2-bench.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/oddwheel-bench.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/preprocess-optimum-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/probing-bench.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/progress-callback-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/rins-bench.Po@am__quote@ # am--include-marker
@@ -1732,6 +1759,7 @@ distclean: distclean-am
 	-rm -f ./$(DEPDIR)/mipstart-test.Po
 	-rm -f ./$(DEPDIR)/mir2-bench.Po
 	-rm -f ./$(DEPDIR)/oddwheel-bench.Po
+	-rm -f ./$(DEPDIR)/preprocess-optimum-test.Po
 	-rm -f ./$(DEPDIR)/probing-bench.Po
 	-rm -f ./$(DEPDIR)/progress-callback-test.Po
 	-rm -f ./$(DEPDIR)/rins-bench.Po
@@ -1809,6 +1837,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f ./$(DEPDIR)/mipstart-test.Po
 	-rm -f ./$(DEPDIR)/mir2-bench.Po
 	-rm -f ./$(DEPDIR)/oddwheel-bench.Po
+	-rm -f ./$(DEPDIR)/preprocess-optimum-test.Po
 	-rm -f ./$(DEPDIR)/probing-bench.Po
 	-rm -f ./$(DEPDIR)/progress-callback-test.Po
 	-rm -f ./$(DEPDIR)/rins-bench.Po

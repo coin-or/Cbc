@@ -1369,6 +1369,29 @@ static void clearClpTimeLimits(ClpSimplex *clp)
   clp->setMaximumSeconds(-1.0);
   clp->setMaximumWallSeconds(-1.0);
 }
+// The LPs that polish the solution after postprocessing re-solve the
+// original model with the integer variables fixed. They share one deadline:
+// the time limit, or, once that has passed or nearly so, a short grace
+// period from now (1% of the limit, at least 1 s and at most 30 s), so that
+// a search stopped on time can still polish its solution. Returns the
+// deadline on cbcModel's clock (getCurrentSeconds()), or -1 if there is no
+// time limit.
+static double postprocessLpDeadline(const CbcModel &cbcModel)
+{
+  const double limit = cbcModel.getMaximumSeconds();
+  if (limit >= 1.0e8)
+    return -1.0;
+  const double grace = std::min(30.0, std::max(1.0, 0.01 * limit));
+  return std::max(limit, cbcModel.getCurrentSeconds() + grace);
+}
+// Gives clp the time left until deadline (from postprocessLpDeadline()).
+static void applyPostprocessLpDeadline(const CbcModel &cbcModel,
+  ClpSimplex *clp, double deadline)
+{
+  if (deadline >= 0.0)
+    applyClpTimeLimit(cbcModel, clp,
+      std::max(deadline - cbcModel.getCurrentSeconds(), 0.0));
+}
 
 // If PSI > 0, wrap the current dual/primal pivot algorithm with its
 // Positive Edge (PE) variant, preserving the underlying mode.
@@ -5658,6 +5681,14 @@ int CbcSolver::postprocess(
       n = originalSolver->getNumCols();
       originalSolver->setColLower(saveSolver_->getColLower());
       originalSolver->setColUpper(saveSolver_->getColUpper());
+      // The LPs below used to run with no time limit: on MIPLIB's ofi
+      // (-seconds 120, 4 threads) LP2 ran for 300 s after the search had
+      // stopped on time. They now share one deadline (see
+      // postprocessLpDeadline()). An LP stopped by it does not end optimal,
+      // and the checks below then keep the solution that violates the problem
+      // least, postprocessing's own included.
+      const double lpDeadline = postprocessLpDeadline(*babModel_);
+      ClpSimplex *originalClp = originalSolver->getModelPtr();
       // LP2: recovers values (mainly for continuous variables) in the full
       // original variable space consistent with the now-fixed integer
       // bounds. This LP can be almost as expensive as the root relaxation
@@ -5703,6 +5734,7 @@ int CbcSolver::postprocess(
             babModel_->solver()->getWarmStart());
           originalSolver->setBasis(*basis);
           delete basis;
+          applyPostprocessLpDeadline(*babModel_, originalClp, lpDeadline);
           originalSolver->resolve();
           if (!originalSolver->isProvenOptimal()) {
             // try all slack
@@ -5710,6 +5742,7 @@ int CbcSolver::postprocess(
               babModel_->solver()->getEmptyWarmStart());
             originalSolver->setBasis(*basis);
             delete basis;
+            applyPostprocessLpDeadline(*babModel_, originalClp, lpDeadline);
             originalSolver->initialSolve();
             OsiClpSolverInterface *osiclp = getClpSolver(originalSolver);
             if (osiclp)
@@ -5729,6 +5762,9 @@ int CbcSolver::postprocess(
         // feasible solution either, keep whichever of the solutions (LP2's,
         // the new LP's, postprocessing's) violates the problem least.
         // Without LP2, this is the only LP.
+        // Clp status 3: stopped on the time (or iteration) limit
+        const bool lpStopped = runLp2 && !originalSolver->isProvenOptimal()
+          && originalClp->status() == 3;
         if (checkLp2) {
           const double tolerance = 1.0e-6;
           const bool lpOptimal = runLp2 && originalSolver->isProvenOptimal();
@@ -5752,10 +5788,12 @@ int CbcSolver::postprocess(
             originalSolver->getHintParam(OsiDoPresolveInInitial, savePresolve, savePresolveStrength);
             originalSolver->setHintParam(OsiDoDualInInitial, true, OsiHintTry);
             originalSolver->setHintParam(OsiDoPresolveInInitial, true, OsiHintTry);
+            applyPostprocessLpDeadline(*babModel_, originalClp, lpDeadline);
             originalSolver->initialSolve();
             originalSolver->setHintParam(OsiDoDualInInitial, saveDual, saveDualStrength);
             originalSolver->setHintParam(OsiDoPresolveInInitial, savePresolve, savePresolveStrength);
             const bool newOptimal = originalSolver->isProvenOptimal();
+            const bool newStopped = !newOptimal && originalClp->status() == 3;
             const double newViolation = CbcPostprocessSolutionViolation(
               originalSolver->getColSolution(), fullModel);
             const char *kept = "the new LP's";
@@ -5775,10 +5813,12 @@ int CbcSolver::postprocess(
             buffer.str("");
             if (runLp2) {
               buffer << "Postprocessing: the LP with the integer variables fixed "
-                     << (lpOptimal ? "ended optimal" : "did not end optimal")
+                     << (lpOptimal ? "ended optimal"
+                          : lpStopped ? "stopped on the time limit" : "did not end optimal")
                      << " with a solution violating the problem by " << lpViolation
                      << "; solved again from scratch it "
-                     << (newOptimal ? "ended optimal" : "did not end optimal")
+                     << (newOptimal ? "ended optimal"
+                          : newStopped ? "stopped on the time limit" : "did not end optimal")
                      << ", violation " << newViolation
                      << "; kept " << kept << " solution (violation " << keptViolation
                      << "; before the LP " << postViolation << ")" << std::endl;
@@ -5786,7 +5826,8 @@ int CbcSolver::postprocess(
             } else if (keptViolation > tolerance
               || model_.messageHandler()->logLevel() >= 2) {
               buffer << "Postprocessing: the LP with the integer variables fixed, solved from scratch, "
-                     << (newOptimal ? "ended optimal" : "did not end optimal")
+                     << (newOptimal ? "ended optimal"
+                          : newStopped ? "stopped on the time limit" : "did not end optimal")
                      << ", violation " << newViolation
                      << "; kept " << kept << " solution (violation " << keptViolation
                      << "; before the LP " << postViolation << ")" << std::endl;
@@ -5804,8 +5845,19 @@ int CbcSolver::postprocess(
                    << lpViolation << "; before the LP " << postViolation << ")" << std::endl;
             printGeneralMessage(model_, buffer.str());
           }
+        } else if (runLp2 && !originalSolver->isProvenOptimal()) {
+          // Without the full model the solutions can't be compared. An LP
+          // that did not end optimal (stopped on the time limit, say) leaves
+          // an unfinished iterate, so keep postprocessing's solution.
+          originalSolver->setColSolution(postSolution.data());
+          buffer.str("");
+          buffer << "Postprocessing: the LP with the integer variables fixed "
+                 << (lpStopped ? "stopped on the time limit" : "did not end optimal")
+                 << "; kept postprocessing's solution" << std::endl;
+          printGeneralMessage(model_, buffer.str());
         }
       }
+      clearClpTimeLimits(originalClp);
 #endif
       babModel_->assignSolver(saveSolver_);
       memcpy(bestSolution, originalSolver->getColSolution(),
@@ -5862,7 +5914,13 @@ int CbcSolver::postprocess(
         n2 * sizeof(double));
       memcpy(upper, babModel_->solver()->getColUpper(),
         n2 * sizeof(double));
+      // Same deadline as the LPs after postprocessing (see
+      // postprocessLpDeadline()); the solution of this LP is replaced by
+      // bestSolution below anyway.
+      applyPostprocessLpDeadline(*babModel_, original,
+        postprocessLpDeadline(*babModel_));
       originalSolver->resolve();
+      clearClpTimeLimits(original);
 #endif
     }
     if (returnMode_ == 1 && model_.numberSavedSolutions() < 2) {

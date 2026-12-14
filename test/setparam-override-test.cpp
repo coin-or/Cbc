@@ -223,6 +223,34 @@ int checkIgnoredLpSettings()
   return failures;
 }
 
+// An action ("solve", "dualSimplex", ...) takes no value. Set by name with
+// one, it used to be queued as "-solve=dualSimplex": the command parser
+// solved, took dualSimplex for a file to read and solved again (#411). It is
+// not stored now; parameters, abbreviations included, still are.
+int checkActionValue()
+{
+  Cbc_Model *model = buildModel();
+  Cbc_setParameter(model, "solve", "dualSimplex"); // legacy call: warns only
+  int failures = check(Cbc_setParam(model, "dualSimplex", "x") == 1,
+    "Clp action dualSimplex with a value rejected");
+  failures += check(Cbc_setParam(model, "-solve", "barrier") == 1,
+    "action -solve with a value rejected");
+  failures += check(Cbc_setParam(model, "dualB", "1e8") == 0,
+    "dualB (dualBound abbreviated) with a value stored");
+  failures += check(Cbc_setParam(model, "ratioGap", "0") == 0,
+    "ratioGap with a value stored");
+  char value[64];
+  failures += check(Cbc_getParam(model, "solve", value, sizeof(value)) != 0,
+    "solve=dualSimplex not stored");
+  Cbc_solve(model);
+  double objValue = Cbc_getObjValue(model);
+  printf("action with a value: objective %.6f\n", objValue);
+  failures += check(Cbc_isProvenOptimal(model) != 0 && fabs(objValue - 99997.0) < 1e-6,
+    "solve with the action values ignored reaches the optimum (99997)");
+  Cbc_deleteModel(model);
+  return failures;
+}
+
 } // namespace
 
 int main()
@@ -232,6 +260,7 @@ int main()
   failures += checkNamedGap();
   failures += checkNamedLpSettings();
   failures += checkIgnoredLpSettings();
+  failures += checkActionValue();
   if (failures) {
     printf("setparam-override-test: %d check(s) failed\n", failures);
     return 1;

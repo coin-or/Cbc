@@ -1651,6 +1651,25 @@ static CbcParameters &Cbc_parameterDefinitions()
   return definitions;
 }
 
+// Whether name is a command-line action ("solve", "dualSimplex", ...) rather
+// than a parameter that takes a value
+static bool Cbc_isAction(const std::string &name)
+{
+  const size_t start = name.find_first_not_of('-');
+  if (start == std::string::npos)
+    return false;
+  const std::string field = name.substr(start);
+  CbcParameters &definitions = Cbc_parameterDefinitions();
+  for (CoinParamVec *params : { &definitions.paramVec(), &definitions.clpParamVec() }) {
+    for (CoinParam *param : *params) {
+      if (param && param->matches(field) == 1)
+        return param->type() == CoinParam::paramAct;
+    }
+  }
+  return false;
+}
+
+// Returns 0 if stored, 1 if invalid, 2 if ignored (an action given a value)
 static int Cbc_storeParameter(Cbc_Model *model, const char *name, const char *value)
 {
   if (!name || !name[0]) {
@@ -1659,6 +1678,14 @@ static int Cbc_storeParameter(Cbc_Model *model, const char *name, const char *va
   }
   std::string key(name);
   std::string val(value ? value : "");
+  // An action takes no value. Cbc_solve() would queue "-solve=dualSimplex"
+  // for "solve" set to "dualSimplex": the command parser solves, then takes
+  // dualSimplex for a file to read and solves again (#411).
+  if (!val.empty() && Cbc_isAction(key)) {
+    fprintf(stderr, "Cbc_setParam: %s is an action, not a parameter, and takes no value; %s=%s ignored\n",
+      name, name, val.c_str());
+    return 2;
+  }
   // Validate these at setting time: LP resolves do not run the command parser.
   // Copies of the shared definitions preserve CLI matching and range checks
   // without constructing a CbcSolver on every warm-start solve.
@@ -1706,7 +1733,7 @@ static int Cbc_storeParameter(Cbc_Model *model, const char *name, const char *va
 void CBC_LINKAGE
 Cbc_setParameter(Cbc_Model *model, const char *name, const char *value)
 {
-  if (Cbc_storeParameter(model, name, value))
+  if (Cbc_storeParameter(model, name, value) == 1)
     abort();
 }
 
@@ -1717,7 +1744,7 @@ Cbc_setParam(Cbc_Model *model, const char *name, const char *value)
   // command queue is processed by CbcMain1/run(). Invalid parameters
   // will produce "Unrecognized parameter" messages during solve.
   // This avoids static initialization issues with CbcParameters.
-  return Cbc_storeParameter(model, name, value);
+  return Cbc_storeParameter(model, name, value) ? 1 : 0;
 }
 
 int CBC_LINKAGE

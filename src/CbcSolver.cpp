@@ -7915,6 +7915,10 @@ void CbcSolver::startSolveFromUserModel()
     for (int i = 0; i < numberColumns; i++)
       solver->setColBounds(i, solveStartLower_[i], solveStartUpper_[i]);
     restoreSolveStartCutoff();
+    // The last solve's preprocessing set model_'s mapping to its own
+    // preprocessed model, and the copy of model_ this solve makes takes it
+    model_.setOriginalColumns(solveStartHasOriginalColumns_ ? &solveStartOriginalColumns_[0] : nullptr,
+      numberColumns);
   }
   solveStartSaved_ = true;
   solveStartLower_.assign(solver->getColLower(), solver->getColLower() + numberColumns);
@@ -7922,6 +7926,12 @@ void CbcSolver::startSolveFromUserModel()
   solveStartCutoff_ = model_.getCutoff();
   solver->getDblParam(OsiDualObjectiveLimit, solveStartObjectiveLimit_);
   solveStartCutoffParam_ = parameters_[CbcParam::CUTOFF]->dblVal();
+  const int *originalColumns = model_.originalColumns();
+  solveStartHasOriginalColumns_ = (originalColumns != nullptr && numberColumns > 0);
+  if (solveStartHasOriginalColumns_)
+    solveStartOriginalColumns_.assign(originalColumns, originalColumns + numberColumns);
+  else
+    solveStartOriginalColumns_.clear();
 }
 
 void CbcSolver::forgetPreviousSolve()
@@ -7932,10 +7942,13 @@ void CbcSolver::forgetPreviousSolve()
   solveStartSaved_ = false;
   solveStartLower_.clear();
   solveStartUpper_.clear();
-  // The solution belongs to the old model
+  // The solution and the original-column mapping belong to the old model
   model_.deleteSolutions();
   model_.setMinimizationObjValue(COIN_DBL_MAX);
   model_.setSolutionCount(0);
+  model_.setOriginalColumns(nullptr);
+  solveStartHasOriginalColumns_ = false;
+  solveStartOriginalColumns_.clear();
 }
 
 // New first phase of the BAB pipeline, extracted out of applyLpMethod()

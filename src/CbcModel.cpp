@@ -18799,8 +18799,12 @@ void getIntegerInformation(const OsiObject *object, double &originalLower,
 // Set original columns as created by preprocessing
 void CbcModel::setOriginalColumns(const int *originalColumns, int numberGood)
 {
-  int numberColumns = getNumCols();
   delete[] originalColumns_;
+  if (!originalColumns) {
+    originalColumns_ = nullptr;
+    return;
+  }
+  int numberColumns = getNumCols();
   originalColumns_ = new int[numberColumns];
   int numberCopy = std::min(numberColumns, numberGood);
   memcpy(originalColumns_, originalColumns, numberCopy * sizeof(int));

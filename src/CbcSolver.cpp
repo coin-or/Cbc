@@ -3852,6 +3852,7 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
       lpSolver->setObjectiveOffset(objScale * lpSolver->objectiveOffset());
     }
     goodModel_ = true;
+    forgetPreviousSolve();
     CbcOutput::printProblemSummary(model_, *clpSolver, &importHandler);
     lpSolver->createStatus();
     // See if sos
@@ -3939,6 +3940,7 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
 #else
     lengthName_ = 0;
     goodModel_ = true;
+    forgetPreviousSolve();
     CbcOutput::printProblemSummary(model_, *model_.solver());
 #endif
     double time2 = CoinCpuTime();
@@ -7889,6 +7891,68 @@ int CbcSolver::runCheckSolution(CbcParam *cbcParam, std::deque< std::string > &i
   return 0;
 }
 
+// Put back model_'s cutoff and its solver's dual objective limit as the last
+// solve found them, or apply a -cutoff given since. The last solve set both
+// from its solution, and a root LP that reaches the limit counts as
+// infeasible.
+void CbcSolver::restoreSolveStartCutoff()
+{
+  const double cutoffParam = parameters_[CbcParam::CUTOFF]->dblVal();
+  if (cutoffParam == solveStartCutoffParam_) {
+    model_.setDblParam(CbcModel::CbcCurrentCutoff, solveStartCutoff_);
+    model_.solver()->setDblParam(OsiDualObjectiveLimit, solveStartObjectiveLimit_);
+  } else {
+    model_.setCutoff(cutoffParam);
+  }
+}
+
+void CbcSolver::startSolveFromUserModel()
+{
+  OsiSolverInterface *solver = model_.solver();
+  const int numberColumns = solver->getNumCols();
+  if (solveStartSaved_ && static_cast< int >(solveStartLower_.size()) == numberColumns) {
+    // The last solve's postprocessing fixed the integer variables at its
+    // solution, and its bound propagation tightened others. Solve the model
+    // the user gave, with the last solution as the incumbent to start from.
+    for (int i = 0; i < numberColumns; i++)
+      solver->setColBounds(i, solveStartLower_[i], solveStartUpper_[i]);
+    restoreSolveStartCutoff();
+    // The last solve's preprocessing set model_'s mapping to its own
+    // preprocessed model, and the copy of model_ this solve makes takes it
+    model_.setOriginalColumns(solveStartHasOriginalColumns_ ? &solveStartOriginalColumns_[0] : nullptr,
+      numberColumns);
+  }
+  solveStartSaved_ = true;
+  solveStartLower_.assign(solver->getColLower(), solver->getColLower() + numberColumns);
+  solveStartUpper_.assign(solver->getColUpper(), solver->getColUpper() + numberColumns);
+  solveStartCutoff_ = model_.getCutoff();
+  solver->getDblParam(OsiDualObjectiveLimit, solveStartObjectiveLimit_);
+  solveStartCutoffParam_ = parameters_[CbcParam::CUTOFF]->dblVal();
+  const int *originalColumns = model_.originalColumns();
+  solveStartHasOriginalColumns_ = (originalColumns != nullptr && numberColumns > 0);
+  if (solveStartHasOriginalColumns_)
+    solveStartOriginalColumns_.assign(originalColumns, originalColumns + numberColumns);
+  else
+    solveStartOriginalColumns_.clear();
+}
+
+void CbcSolver::forgetPreviousSolve()
+{
+  if (!solveStartSaved_)
+    return;
+  restoreSolveStartCutoff();
+  solveStartSaved_ = false;
+  solveStartLower_.clear();
+  solveStartUpper_.clear();
+  // The solution and the original-column mapping belong to the old model
+  model_.deleteSolutions();
+  model_.setMinimizationObjValue(COIN_DBL_MAX);
+  model_.setSolutionCount(0);
+  model_.setOriginalColumns(nullptr);
+  solveStartHasOriginalColumns_ = false;
+  solveStartOriginalColumns_.clear();
+}
+
 // New first phase of the BAB pipeline, extracted out of applyLpMethod()
 // (steps 1-2, run there unconditionally on every LP solve). Runs bound
 // propagation and clique merging "before" once, ahead of
@@ -11713,7 +11777,9 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
   CbcModel &model = model_;
   // preProcessPointer removed — was always NULL (dead code)
   // saveSolver_ is a class member
-  CglPreProcess process;
+  // Preprocessing of the current solve; each solve gets a new one (see
+  // case CbcParam::BAB)
+  std::unique_ptr< CglPreProcess > process(new CglPreProcess);
   // Save a copy of input for unit testing
   // Could also be used for friendly error messages?
   saveInputQueue_ = inputQueue;
@@ -13627,6 +13693,11 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             printGeneralWarning(model_, "** Current model not valid\n");
             break;
           }
+          startSolveFromUserModel();
+          // The last solve's CglPreProcess holds its cut generators (preprocess()
+          // adds new ones each time) and its models. Its CglProbing, sized for that
+          // solve's model, would write past its arrays on a larger one.
+          process.reset(new CglPreProcess);
           printParamChanges();
 #ifdef CBC_CLUMSY_CODING
           parameters.setModel(&model_);
@@ -13989,7 +14060,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             }
           }
           if (preProcess && cbcParamCode == CbcParam::BAB) {
-            int ppStatus = preprocess(process, clpSolver, lpSolver,
+            int ppStatus = preprocess(*process, clpSolver, lpSolver,
               originalSolver, statistics, returnCode, callBack, info,
               truncateColumns, truncateRows, redoSOS,
               truncatedRhsLower, truncatedRhsUpper, newPriorities,
@@ -14002,20 +14073,20 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           }
 
           {
-            int rc = babPostPreprocessCleanup(process, twomirGen,
+            int rc = babPostPreprocessCleanup(*process, twomirGen,
               preprocHandler, preprocStart, statistics);
             if (rc == 1)
               break;
           }
           int testOsiOptions = 0;
           babConfigureSearchModel(cbcParamCode, clpSolver, lpSolver,
-            process, storedAmpl, saveCoinModel, saveTightenedModel,
+            *process, storedAmpl, saveCoinModel, saveTightenedModel,
             bkPivotingStrategy, newPriorities, testOsiOptions, integersOK,
             info);
           {
             int rc = babExecuteSearchAndPostprocess(cbcParamCode,
               cbcLogLevel, testOsiOptions, clpSolver, lpSolver,
-              originalSolver, process, storedAmpl, statistics, time1,
+              originalSolver, *process, storedAmpl, statistics, time1,
               time1Elapsed, time2, totalTime, truncateColumns,
               truncateRows, redoSOS, truncatedRhsLower, truncatedRhsUpper,
               newPriorities, integersOK, numberOriginalColumns, returnCode,
@@ -14866,6 +14937,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           int status = lpSolver->restoreModel(fileName.c_str());
           if (!status) {
             goodModel = true;
+            forgetPreviousSolve();
             CbcOutput::printProblemSummary(model_, *clpSolver);
             time2 = CoinCpuTime();
             totalTime += time2 - time1;

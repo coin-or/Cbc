@@ -1247,7 +1247,9 @@ public:
   {
     return originalColumns_;
   }
-  /// Set original columns as created by preprocessing
+  /** Set original columns as created by preprocessing.
+      With originalColumns NULL, there is no mapping any more
+      (originalColumns() returns NULL). */
   void setOriginalColumns(const int *originalColumns,
     int numberGood = COIN_INT_MAX);
   /// Create conflict cut (well - most of)

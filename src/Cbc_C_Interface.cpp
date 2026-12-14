@@ -4596,7 +4596,7 @@ Cbc_addSOS(Cbc_Model *model, int numRows, const int *rowStarts,
     if (prevCap) {
       model->sosCap = std::max( 2*model->sosCap, numRows + model->nSos);
       model->sosRowStart = (int *) xrealloc(model->sosRowStart, sizeof(int)*(model->sosCap+1) );
-      model->sosType = (int *) xrealloc(model->sosRowStart, sizeof(int)*(model->sosCap) );
+      model->sosType = (int *) xrealloc(model->sosType, sizeof(int)*(model->sosCap) );
     } else {
       model->sosCap = std::max(1024, numRows);
       model->sosRowStart = (int *) xmalloc(sizeof(int)*(model->sosCap+1) );

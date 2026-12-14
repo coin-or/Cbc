@@ -21,7 +21,7 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
-	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT)
+	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT)
 
 test: $(QUICK_TESTS)
 	@for t in $(QUICK_TESTS); do \
@@ -71,7 +71,7 @@ sanity-test: cbc_validate_sol$(EXEEXT)
 
 noinst_PROGRAMS = cbc_validate_sol mip-c-solve mip-debug-cuts lp-relaxation-test \
 	lazy-constraint-test mipstart-test coefstr-test rowred-test row-activity-test final-bound-test progress-callback-test \
-	cbcmain1-test setparam-override-test capi-io-test \
+	cbcmain1-test setparam-override-test capi-io-test sos-capi-test \
 	bkclique-bench clqext-bench zerohalf-bench probing-bench gomory-bench \
 	lagomory-bench landp-bench \
 	twomir-bench mir2-bench impclique-explore impclique-bench impclique-vs-clique-bench \
@@ -353,6 +353,19 @@ rowred_test_LDADD = ../src/libCbc.la
 row_activity_test_SOURCES = row-activity-test.cpp
 
 row_activity_test_LDADD = ../src/libCbc.la
+
+########################################################################
+#
+# sos-capi-test: SOS sets added with Cbc_addSOS() in several calls survive
+# the growth of the C interface's SOS arrays (#363: sosType was reallocated
+# from sosRowStart, so both arrays shared one block). Adds 1026 sets in three
+# calls, the second of which makes the arrays grow, solves, checks the
+# optimum and the SOS1/SOS2 conditions, and deletes the model. One fast
+# in-process binary; no fixture data needed.
+
+sos_capi_test_SOURCES = sos-capi-test.cpp
+
+sos_capi_test_LDADD = ../src/libCbc.la
 
 ########################################################################
 #                What CbcMain1() leaves in the caller's model           #

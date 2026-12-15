@@ -9505,15 +9505,36 @@ int CbcMain1(int argc, const char *argv[],
             }
             if (canOpen) {
               int status;
+              // The file holds the matrix, bounds, objective, integer
+              // variables, names and basis, but not SOS sets or lot sizes
+              bool notSaved = numberSOS > 0 || numberLotSizing > 0;
+#ifndef CBC_OTHER_SOLVER
+              if (clpSolver->numberSOS() > 0)
+                notSaved = true;
+#endif
+              if (notSaved)
+                printf("The file can't hold SOS sets or lot sizes - they are not saved\n");
               // If presolve on then save presolved
               bool deleteModel2 = false;
               ClpSimplex *model2 = lpSolver;
-              if (preSolve) {
+              if (preSolve && notSaved) {
+                // Clp's presolve doesn't know about them
+                printf("Presolve would ignore the SOS sets or lot sizes - saving original on %s\n",
+                  fileName.c_str());
+              } else if (preSolve) {
                 ClpPresolve pinfo;
                 double presolveTolerance = parameters_[whichParam(CLP_PARAM_DBL_PRESOLVETOLERANCE, parameters_)].doubleValue();
+                // Keep the integer variables, so that restoreModel gives
+                // back a MIP and not its LP relaxation
                 model2 = pinfo.presolvedModel(*lpSolver, presolveTolerance,
-                  false, preSolve);
-                if (model2) {
+                  true, preSolve);
+                if (model2 && !model2->numberColumns()) {
+                  // ClpSimplex::saveModel() can't write a model without columns
+                  printf("Presolve removed every column - saving original on %s\n",
+                    fileName.c_str());
+                  delete model2;
+                  model2 = lpSolver;
+                } else if (model2) {
                   printf("Saving presolved model on %s\n",
                     fileName.c_str());
                   deleteModel2 = true;
@@ -9581,7 +9602,39 @@ int CbcMain1(int argc, const char *argv[],
               printGeneralMessage(model_, generalPrint);
             }
             if (canOpen) {
-              int status = lpSolver->restoreModel(fileName.c_str());
+              int status;
+#ifndef CBC_OTHER_SOLVER
+              // Read the file into a separate model first. restoreModel()
+              // deletes the model it reads into before it reads the file, so
+              // a file it can't read would leave the current model half
+              // replaced.
+              {
+                ClpSimplex restored;
+                status = restored.restoreModel(fileName.c_str());
+                if (!status) {
+                  // OsiClpSolverInterface keeps its own integer information,
+                  // cached results and basis for the model under it. Loading
+                  // the problem through it drops them.
+                  clpSolver->loadProblem(*restored.matrix(), restored.columnLower(),
+                    restored.columnUpper(), restored.objective(),
+                    restored.rowLower(), restored.rowUpper());
+                }
+              }
+              // Then read the rest of the file (names, basis, solution,
+              // options) into the model under OsiClpSolverInterface, and give
+              // it the integer variables.
+              if (!status)
+                status = lpSolver->restoreModel(fileName.c_str());
+              if (!status) {
+                int numberColumns = lpSolver->numberColumns();
+                for (int i = 0; i < numberColumns; i++) {
+                  if (lpSolver->isInteger(i))
+                    clpSolver->setInteger(i);
+                }
+              }
+#else
+              status = lpSolver->restoreModel(fileName.c_str());
+#endif
               if (!status) {
                 goodModel = true;
                 forgetPreviousSolve(model_, parameters_[whichParam(CBC_PARAM_DBL_CUTOFF, parameters_)].doubleValue());

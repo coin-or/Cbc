@@ -3719,33 +3719,6 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
   std::string fileName, message;
   FILE *fp;
 
-  if (!statusUserFunction_[0]) {
-    free(priorities_);
-    priorities_ = NULL;
-    free(branchDirection_);
-    branchDirection_ = NULL;
-    free(pseudoDown_);
-    pseudoDown_ = NULL;
-    free(pseudoUp_);
-    pseudoUp_ = NULL;
-    free(solutionIn_);
-    solutionIn_ = NULL;
-    free(prioritiesIn_);
-    prioritiesIn_ = NULL;
-    free(sosStart_);
-    sosStart_ = NULL;
-    free(sosIndices_);
-    sosIndices_ = NULL;
-    free(sosType_);
-    sosType_ = NULL;
-    free(sosReference_);
-    sosReference_ = NULL;
-    free(cut_);
-    cut_ = NULL;
-    free(sosPriority_);
-    sosPriority_ = NULL;
-  }
-
   CbcParam *cbcParam = parameters[CbcParam::IMPORT];
   cbcParam->readValue(inputQueue, fileName, &message);
   bool canOpen = false;
@@ -3811,9 +3784,6 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
     }
   }
   int status;
-  numberLotSizing_ = 0;
-  delete[] lotsize_;
-  lotsize_ = NULL;
 #ifndef CBC_OTHER_SOLVER
   lpSolver = clpSolver->getModelPtr();
   CbcImportHandler importHandler;
@@ -3846,6 +3816,9 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
   CbcImportHandler importHandler;
 #endif
   if (!status || (status > 0 && allowImportErrors_)) {
+    // Only now, so that a file that can't be opened leaves the current model
+    // with its SOS sets and priorities
+    forgetModelData();
 #ifndef CBC_OTHER_SOLVER
     if (keepImportNames_) {
       lengthName_ = lpSolver->lengthNames();
@@ -3986,7 +3959,11 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
       }
     }
   } else {
-    // errors — model did not load
+    // errors — model did not load. The read may have changed the current
+    // model already: OsiClpSolverInterface::readMps() drops its integer
+    // variables and SOS sets before it reads. So it isn't the model the user
+    // gave any more.
+    goodModel_ = false;
     FILE *fpErr = model_.messageHandler()->filePointer();
     if (!fpErr)
       fpErr = stdout;
@@ -8045,6 +8022,44 @@ void CbcSolver::forgetPreviousSolve()
   model_.setOriginalColumns(nullptr);
   solveStartHasOriginalColumns_ = false;
   solveStartOriginalColumns_.clear();
+  // A solve with preprocessing gives model_ branching objects for the old
+  // model's columns. A solve without preprocessing would use them.
+  model_.deleteObjects(false);
+}
+
+void CbcSolver::forgetModelData()
+{
+  // With a user function (AMPL) these come from it
+  if (!statusUserFunction_[0]) {
+    free(priorities_);
+    priorities_ = NULL;
+    free(branchDirection_);
+    branchDirection_ = NULL;
+    free(pseudoDown_);
+    pseudoDown_ = NULL;
+    free(pseudoUp_);
+    pseudoUp_ = NULL;
+    free(solutionIn_);
+    solutionIn_ = NULL;
+    free(prioritiesIn_);
+    prioritiesIn_ = NULL;
+    numberSOS_ = 0;
+    free(sosStart_);
+    sosStart_ = NULL;
+    free(sosIndices_);
+    sosIndices_ = NULL;
+    free(sosType_);
+    sosType_ = NULL;
+    free(sosReference_);
+    sosReference_ = NULL;
+    free(cut_);
+    cut_ = NULL;
+    free(sosPriority_);
+    sosPriority_ = NULL;
+  }
+  numberLotSizing_ = 0;
+  delete[] lotsize_;
+  lotsize_ = NULL;
 }
 
 // New first phase of the BAB pipeline, extracted out of applyLpMethod()
@@ -15032,6 +15047,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           if (!status) {
             goodModel = true;
             forgetPreviousSolve();
+            forgetModelData();
             CbcOutput::printProblemSummary(model_, *clpSolver);
             time2 = CoinCpuTime();
             totalTime += time2 - time1;

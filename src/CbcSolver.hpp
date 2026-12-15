@@ -1016,9 +1016,16 @@ private:
   void startSolveFromUserModel();
 
   /** A new model was read: forget what startSolveFromUserModel() saved, and
-      the solution and cutoff that the last solve left for the old model.
+      the solution, cutoff and branching objects that the last solve left for
+      the old model.
   */
   void forgetPreviousSolve();
+
+  /** A new model was read: drop the priorities, branching directions,
+      pseudocosts, starting solution, SOS sets, cuts and lot sizes that were
+      read for the old model.
+  */
+  void forgetModelData();
 
   /** Put back the cutoff and dual objective limit saved by
       startSolveFromUserModel(), or apply a -cutoff given since. */

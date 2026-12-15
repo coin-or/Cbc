@@ -14965,7 +14965,8 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             paramChanges_.push_back(message);
           }
           break;
-        case CbcParam::WRITEMODEL: {
+        case CbcParam::WRITEMODEL:
+        case CbcParam::WRITEPRESOLVEDMODEL: {
           cbcParam->readValue(inputQueue, fileName, &message);
           CoinParamUtils::processFile(fileName,
             parameters[CbcParam::DIRECTORY]->dirName());
@@ -14974,28 +14975,44 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           } else {
             parameters[CbcParam::MODELFILE]->setFileName(fileName);
           }
+          // The file holds the matrix, bounds, objective, integer variables,
+          // names and basis, but not SOS sets or lot sizes
+          bool notSaved = numberSOS_ > 0 || clpSolver->numberSOS() > 0 || numberLotSizing_ > 0;
+          if (notSaved)
+            printf("The file can't hold SOS sets or lot sizes - they are not saved\n");
           int status;
-          // If presolve on then save presolved
           bool deleteModel2 = false;
           ClpSimplex *model2 = lpSolver;
-          if (preSolve) {
+          if (cbcParamCode == CbcParam::WRITEMODEL) {
+            printf("Saving model on %s\n", fileName.c_str());
+          } else if (!preSolve) {
+            printf("Presolve is off - saving model as given on %s\n",
+              fileName.c_str());
+          } else if (notSaved) {
+            // Clp's presolve doesn't know about them; -solve doesn't use it
+            // for such models either
+            printf("Presolve would ignore the SOS sets or lot sizes - saving model as given on %s\n",
+              fileName.c_str());
+          } else {
             ClpPresolve pinfo;
-            double presolveTolerance = parameters[ClpParam::PRESOLVETOLERANCE]->dblVal();
+            double presolveTolerance = clpParameters[ClpParam::PRESOLVETOLERANCE]->dblVal();
             model2 = pinfo.presolvedModel(*lpSolver, presolveTolerance,
-              false, preSolve);
-            if (model2) {
+              true, preSolve);
+            if (!model2) {
+              printf("Presolved model looks infeasible - saving model as given on %s\n",
+                fileName.c_str());
+              model2 = lpSolver;
+            } else if (!model2->numberColumns()) {
+              // ClpSimplex::saveModel() can't write a model without columns
+              printf("Presolve removed every column - saving model as given on %s\n",
+                fileName.c_str());
+              delete model2;
+              model2 = lpSolver;
+            } else {
               printf("Saving presolved model on %s\n",
                 fileName.c_str());
               deleteModel2 = true;
-            } else {
-              printf("Presolved model looks infeasible - saving original on %s\n",
-                fileName.c_str());
-              deleteModel2 = false;
-              model2 = lpSolver;
             }
-          } else {
-            printf("Saving model on %s\n",
-              fileName.c_str());
           }
           status = model2->saveModel(fileName.c_str());
           if (deleteModel2)

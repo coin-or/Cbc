@@ -2524,7 +2524,13 @@ Will write a glpk solution file to the given file name.  It will use the default
 
 save model to binary file
 
-This will write the problem in binary foramt to the file name set by 'modelFile' for future use by readModel.
+This will write the problem as given, with its integer variables, in binary format to the file name set by 'modelFile' for future use by readModel. SOS sets and lot sizes are not saved. To save the problem after presolve, use writePresolvedModel.
+
+### `-writePresolvedModel`
+
+save presolved model to binary file
+
+This will presolve the problem with Clp's presolve, keeping its integer variables, and write the presolved problem in binary format to the file name set by 'modelFile' for future use by readModel. 'presolve' and 'passPresolve' set the number of passes. With presolve off, or if the problem has SOS sets or lot sizes, the problem is saved as given. This is not Cbc's preprocessing: 'preprocess save' writes the preprocessed problem to presolved.mps.
 
 ### `-nextBestSolution`
 

@@ -374,7 +374,19 @@ static void forgetPreviousSolve(CbcModel &model, double userCutoff)
   model.setMinimizationObjValue(COIN_DBL_MAX);
   model.setSolutionCount(0);
   model.setOriginalColumns(NULL);
-  model.setCutoff(userCutoff < 1.0e50 ? userCutoff : 1.0e100);
+  if (userCutoff < 1.0e50) {
+    // as -cutoff sets it
+    model.setCutoff(userCutoff);
+  } else {
+    // No cutoff. Not setCutoff(1.0e100): with Clp it passes the cutoff on
+    // without the objective sense and OsiClpSolverInterface multiplies it
+    // by the sense, so for a maximization problem it became a cutoff of
+    // -1.0e100 and every node was cut off.
+    model.setDblParam(CbcModel::CbcCurrentCutoff, 1.0e100);
+    OsiSolverInterface *solver = model.solver();
+    if (solver)
+      solver->setDblParam(OsiDualObjectiveLimit, COIN_DBL_MAX * solver->getObjSense());
+  }
 }
 
 /*

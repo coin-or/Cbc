@@ -16423,6 +16423,10 @@ void CbcModel::setOriginalColumns(const int *originalColumns, int numberGood)
 {
   int numberColumns = getNumCols();
   delete[] originalColumns_;
+  originalColumns_ = NULL;
+  // NULL clears the mapping
+  if (!originalColumns)
+    return;
   originalColumns_ = new int[numberColumns];
   int numberCopy = CoinMin(numberColumns, numberGood);
   memcpy(originalColumns_, originalColumns, numberCopy * sizeof(int));

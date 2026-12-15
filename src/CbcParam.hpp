@@ -98,6 +98,7 @@ public:
     WRITEGMPLSOL_OLD, // For backward compatibility
     WRITEMODEL,
     WRITEMODEL_OLD, // For backward compatibility
+    WRITEPRESOLVEDMODEL,
     WRITENEXTSOL,
     WRITESOL,
     WRITESOL_OLD, // For backward compatibility

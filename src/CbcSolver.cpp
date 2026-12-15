@@ -15028,8 +15028,34 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           } else {
             parameters[CbcParam::MODELFILE]->setFileName(fileName);
           }
-          int status = lpSolver->restoreModel(fileName.c_str());
+          // Read the file into a separate model first. restoreModel() deletes
+          // the model it reads into before it reads the file, so a file it
+          // can't read (one saved by another version, for example) would
+          // leave the current model half replaced.
+          int status;
+          {
+            ClpSimplex restored;
+            status = restored.restoreModel(fileName.c_str());
+            if (!status) {
+              // OsiClpSolverInterface keeps its own integer information,
+              // cached results and basis for the model under it. Loading the
+              // problem through it drops them.
+              clpSolver->loadProblem(*restored.matrix(), restored.columnLower(),
+                restored.columnUpper(), restored.objective(),
+                restored.rowLower(), restored.rowUpper());
+            }
+          }
+          // Then read the rest of the file (names, basis, solution, options)
+          // into the model under OsiClpSolverInterface, and give it the
+          // integer variables.
+          if (!status)
+            status = lpSolver->restoreModel(fileName.c_str());
           if (!status) {
+            int numberColumns = lpSolver->numberColumns();
+            for (int i = 0; i < numberColumns; i++) {
+              if (lpSolver->isInteger(i))
+                clpSolver->setInteger(i);
+            }
             goodModel = true;
             forgetPreviousSolve();
             CbcOutput::printProblemSummary(model_, *clpSolver);

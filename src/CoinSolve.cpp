@@ -242,6 +242,16 @@ int main(int argc, const char *argv[])
   std::deque<std::string> inputQueue;
   
   if (argc > 2 && !strcmp(argv[2], "-AMPL")) {
+#ifndef CBC_HAS_ASL
+     // Without ASL, CoinUtils' readAmpl() is a stub that reads nothing and
+     // returns 0. Say so, in words that contain 2.10's "No match for AMPL":
+     // Pyomo runs "cbc dummy -AMPL -stop" and looks for that text to decide
+     // whether cbc can read .nl files.
+     std::cout << "No match for AMPL - this cbc was built without the AMPL "
+                  "Solver Library (ASL), so it cannot read .nl files"
+               << std::endl;
+     returnCode = 1;
+#else
      ampl_info info;
      returnCode = cbcReadAmpl(&info, argc, const_cast< char ** >(argv), model);
      if (!returnCode) {
@@ -255,6 +265,7 @@ int main(int argc, const char *argv[])
         returnCode = CbcMain1(inputQueue, model, parameters, dummyCallback,
                               &info);
      }
+#endif
   } else {
  #ifdef CBC_DEBUG_EXTRA
     int n = argc;

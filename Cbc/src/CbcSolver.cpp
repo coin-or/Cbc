@@ -446,12 +446,14 @@ static void forgetModelData(int *&priorities, int *&branchDirection,
 // that stopped on the time limit. So each solve saves the column bounds and
 // mapping it starts from, and the next solve of the same model starts from
 // them again, with the user's cutoff. model keeps the last solution, which
-// the next solve starts from if the objective is the same.
+// the next solve starts from if the objective and the user's cutoff are the
+// same.
 class CbcSolveStart {
 public:
   CbcSolveStart()
     : saved_(false)
     , objSense_(1.0)
+    , userCutoff_(COIN_DBL_MAX)
     , hasOriginalColumns_(false)
   {
   }
@@ -473,9 +475,11 @@ public:
         numberColumns);
       // The last solution stays as the incumbent to start from, unless the
       // objective changed since (-maximize, -minimize, -reverse): its value
-      // would be wrong
+      // would be wrong; or -cutoff was given since: the solution may not be
+      // better than the new cutoff and would be reported as optimal
       if (solver->getObjSense() != objSense_
-        || !std::equal(objective_.begin(), objective_.end(), solver->getObjCoefficients())) {
+        || !std::equal(objective_.begin(), objective_.end(), solver->getObjCoefficients())
+        || userCutoff != userCutoff_) {
         model.deleteSolutions();
         model.setMinimizationObjValue(COIN_DBL_MAX);
         model.setSolutionCount(0);
@@ -486,6 +490,7 @@ public:
     upper_.assign(solver->getColUpper(), solver->getColUpper() + numberColumns);
     objSense_ = solver->getObjSense();
     objective_.assign(solver->getObjCoefficients(), solver->getObjCoefficients() + numberColumns);
+    userCutoff_ = userCutoff;
     const int *originalColumns = model.originalColumns();
     hasOriginalColumns_ = originalColumns != NULL && numberColumns > 0;
     if (hasOriginalColumns_)
@@ -510,6 +515,7 @@ private:
   std::vector< double > upper_;
   double objSense_;
   std::vector< double > objective_;
+  double userCutoff_;
   bool hasOriginalColumns_;
   std::vector< int > originalColumns_;
 };

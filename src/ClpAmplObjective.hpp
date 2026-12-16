@@ -7,6 +7,7 @@
 
 #include "ClpObjective.hpp"
 #include "CoinPackedMatrix.hpp"
+#include "CbcConfig.h"
 
 //#############################################################################
 

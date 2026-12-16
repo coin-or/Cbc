@@ -7,6 +7,8 @@
 #ifndef CbcClique_H
 #define CbcClique_H
 
+#include "CbcBranchBase.hpp"
+
 /** \brief Branching object for cliques
 
   A clique is defined to be a set of binary variables where fixing any one

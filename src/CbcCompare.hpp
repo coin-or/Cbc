@@ -6,8 +6,7 @@
 #define CbcCompare_H
 
 #include "CbcConfig.h"
-
-class CbcCompareBase;
+#include "CbcCompareBase.hpp"
 
 class CBCLIB_EXPORT CbcCompare {
 public:

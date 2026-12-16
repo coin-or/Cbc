@@ -7,6 +7,8 @@
 #ifndef CbcSOS_H
 #define CbcSOS_H
 
+#include "CbcBranchBase.hpp"
+
 /** \brief Branching object for Special Ordered Sets of type 1 and 2.
 
   SOS1 are an ordered set of variables where at most one variable can be

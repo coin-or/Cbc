@@ -387,6 +387,45 @@ static void forgetPreviousSolve(CbcModel &model, double userCutoff)
     if (solver)
       solver->setDblParam(OsiDualObjectiveLimit, COIN_DBL_MAX * solver->getObjSense());
   }
+  // A solve with preprocessing gives model branching objects for the old
+  // model's columns. The next solve would use them.
+  model.deleteObjects(false);
+}
+
+// An import or restore read a new model: drop the priorities, branching
+// directions, pseudocosts, starting solution, SOS sets and cuts that were
+// read for the old model. numberSOS too, or the next solve uses the freed
+// SOS arrays.
+static void forgetModelData(int *&priorities, int *&branchDirection,
+  double *&pseudoDown, double *&pseudoUp, double *&solutionIn,
+  int *&prioritiesIn, int &numberSOS, int *&sosStart, int *&sosIndices,
+  char *&sosType, double *&sosReference, int *&cut, int *&sosPriority)
+{
+  free(priorities);
+  priorities = NULL;
+  free(branchDirection);
+  branchDirection = NULL;
+  free(pseudoDown);
+  pseudoDown = NULL;
+  free(pseudoUp);
+  pseudoUp = NULL;
+  free(solutionIn);
+  solutionIn = NULL;
+  free(prioritiesIn);
+  prioritiesIn = NULL;
+  numberSOS = 0;
+  free(sosStart);
+  sosStart = NULL;
+  free(sosIndices);
+  sosIndices = NULL;
+  free(sosType);
+  sosType = NULL;
+  free(sosReference);
+  sosReference = NULL;
+  free(cut);
+  cut = NULL;
+  free(sosPriority);
+  sosPriority = NULL;
 }
 
 /*
@@ -8300,36 +8339,6 @@ int CbcMain1(int argc, const char *argv[],
             }
             break;
           case CLP_PARAM_ACTION_IMPORT: {
-#ifdef COIN_HAS_ASL
-            if (!statusUserFunction_[0]) {
-#endif
-              free(priorities);
-              priorities = NULL;
-              free(branchDirection);
-              branchDirection = NULL;
-              free(pseudoDown);
-              pseudoDown = NULL;
-              free(pseudoUp);
-              pseudoUp = NULL;
-              free(solutionIn);
-              solutionIn = NULL;
-              free(prioritiesIn);
-              prioritiesIn = NULL;
-              free(sosStart);
-              sosStart = NULL;
-              free(sosIndices);
-              sosIndices = NULL;
-              free(sosType);
-              sosType = NULL;
-              free(sosReference);
-              sosReference = NULL;
-              free(cut);
-              cut = NULL;
-              free(sosPriority);
-              sosPriority = NULL;
-#ifdef COIN_HAS_ASL
-            }
-#endif
             //delete babModel_;
             //babModel_=NULL;
             // get next field
@@ -8434,8 +8443,6 @@ int CbcMain1(int argc, const char *argv[],
             }
             if (canOpen) {
               int status;
-              numberLotSizing = 0;
-              delete[] lotsize;
 #ifndef CBC_OTHER_SOLVER
               ClpSimplex *lpSolver = clpSolver->getModelPtr();
               if (!gmpl) {
@@ -8457,6 +8464,17 @@ int CbcMain1(int argc, const char *argv[],
               status = clpSolver->readMps(fileName.c_str(), "");
 #endif
               if (!status || (status > 0 && allowImportErrors)) {
+                // Only now, so that a file that can't be opened leaves the
+                // current model with its SOS sets and priorities
+#ifdef COIN_HAS_ASL
+                if (!statusUserFunction_[0])
+#endif
+                  forgetModelData(priorities, branchDirection, pseudoDown,
+                    pseudoUp, solutionIn, prioritiesIn, numberSOS, sosStart,
+                    sosIndices, sosType, sosReference, cut, sosPriority);
+                numberLotSizing = 0;
+                delete[] lotsize;
+                lotsize = NULL;
 #ifndef CBC_OTHER_SOLVER
                 if (keepImportNames) {
                   lengthName = lpSolver->lengthNames();
@@ -8572,7 +8590,11 @@ int CbcMain1(int argc, const char *argv[],
                   }
                 }
               } else {
-                // errors
+                // errors. The read may have changed the current model
+                // already: OsiClpSolverInterface::readMps() drops its integer
+                // variables and SOS sets before it reads. So it isn't the
+                // model the user gave any more.
+                goodModel = false;
                 sprintf(generalPrint, "There were %d errors on input", status);
                 printGeneralMessage(model_, generalPrint);
               }
@@ -9637,6 +9659,17 @@ int CbcMain1(int argc, const char *argv[],
 #endif
               if (!status) {
                 goodModel = true;
+                // The restored model has no SOS sets, priorities or lot
+                // sizes; the old model's would be used on it
+#ifdef COIN_HAS_ASL
+                if (!statusUserFunction_[0])
+#endif
+                  forgetModelData(priorities, branchDirection, pseudoDown,
+                    pseudoUp, solutionIn, prioritiesIn, numberSOS, sosStart,
+                    sosIndices, sosType, sosReference, cut, sosPriority);
+                numberLotSizing = 0;
+                delete[] lotsize;
+                lotsize = NULL;
                 forgetPreviousSolve(model_, parameters_[whichParam(CBC_PARAM_DBL_CUTOFF, parameters_)].doubleValue());
                 time2 = useCpuTime ? CoinCpuTime() : CoinGetTimeOfDay();
 #ifdef COIN_HAS_ASL

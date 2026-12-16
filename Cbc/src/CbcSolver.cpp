@@ -7854,6 +7854,15 @@ int CbcMain1(int argc, const char *argv[],
               if (babModel_->getMinimizationObjValue() < 1.0e50 && type == CBC_PARAM_ACTION_BAB) {
                 // post process
                 int n;
+#ifndef CBC_OTHER_SOLVER
+                // The final resolves below get the time left, and the limit
+                // stays in model_'s solver; keep its own (absolute times, or
+                // -1 for none) to put back afterwards
+                double saveMaxSeconds;
+                double saveMaxWallSeconds;
+                originalSolver->getModelPtr()->getDblParam(ClpMaxSeconds, saveMaxSeconds);
+                originalSolver->getModelPtr()->getDblParam(ClpMaxWallSeconds, saveMaxWallSeconds);
+#endif
                 if (preProcess) {
                   n = saveSolver->getNumCols();
                   bestSolution = new double[n];
@@ -8106,6 +8115,14 @@ int CbcMain1(int argc, const char *argv[],
 #endif
                   }
                   //assert(originalSolver->isProvenOptimal());
+                }
+                // Put back the time limits of model_'s solver. After a solve
+                // stopped on time, the time left was 0, and the first LP of
+                // the next solve, or of the next model read, stopped at once
+                {
+                  ClpSimplex *lp = originalSolver->getModelPtr();
+                  lp->setMaximumSeconds(saveMaxSeconds < 0.0 ? -1.0 : CoinMax(saveMaxSeconds - CoinCpuTime(), 0.0));
+                  lp->setMaximumWallSeconds(saveMaxWallSeconds < 0.0 ? -1.0 : CoinMax(saveMaxWallSeconds - CoinWallclockTime(), 0.0));
                 }
 #endif
                 checkSOS(babModel_, babModel_->solver());

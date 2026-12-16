@@ -3050,18 +3050,19 @@ void CbcSolverPerRunState::freePerRunState()
 {
   delete babModel_;
   delete saveSolver_;
-  delete[] priorities_;
-  delete[] branchDirection_;
-  delete[] pseudoDown_;
-  delete[] pseudoUp_;
-  delete[] solutionIn_;
-  delete[] prioritiesIn_;
-  delete[] sosStart_;
-  delete[] sosIndices_;
-  delete[] sosType_;
-  delete[] sosReference_;
-  delete[] cut_;
-  delete[] sosPriority_;
+  // These come from malloc
+  free(priorities_);
+  free(branchDirection_);
+  free(pseudoDown_);
+  free(pseudoUp_);
+  free(solutionIn_);
+  free(prioritiesIn_);
+  free(sosStart_);
+  free(sosIndices_);
+  free(sosType_);
+  free(sosReference_);
+  free(cut_);
+  free(sosPriority_);
   delete[] whichColumn_;
   delete[] knapsackStart_;
   delete[] knapsackRow_;
@@ -7992,8 +7993,15 @@ void CbcSolver::startSolveFromUserModel()
     // preprocessed model, and the copy of model_ this solve makes takes it
     model_.setOriginalColumns(solveStartHasOriginalColumns_ ? &solveStartOriginalColumns_[0] : nullptr,
       numberColumns);
+    // The last solve's preprocessing gave model_ branching objects, SOS sets
+    // included, in model_'s column numbers. This solve's copy of model_
+    // would take them, and its preprocessing would not renumber the sets
+    // (it renumbers the solver's sets instead).
+    if (!solveStartHadObjects_)
+      model_.deleteObjects(false);
   }
   solveStartSaved_ = true;
+  solveStartHadObjects_ = model_.numberObjects() > 0;
   solveStartLower_.assign(solver->getColLower(), solver->getColLower() + numberColumns);
   solveStartUpper_.assign(solver->getColUpper(), solver->getColUpper() + numberColumns);
   solveStartCutoff_ = model_.getCutoff();
@@ -9874,6 +9882,11 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
           // Do sets and priorities
           OsiObject **objects = new OsiObject *[numberSOS];
           int iSOS;
+          // The model's sets use its own column numbers and are kept for
+          // later solves, so renumber copies for the preprocessed model.
+          int *setStart = sosStart;
+          int *setIndices = sosIndices;
+          double *setReference = sosReference;
           if (originalColumns) {
             // redo sequence numbers
             int numberColumns = babModel_->getNumCols();
@@ -9884,15 +9897,18 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
               back[i] = -1;
             for (i = 0; i < numberColumns; i++)
               back[originalColumns[i]] = i;
+            setStart = CoinCopyOfArray(sosStart, numberSOS + 1);
+            setIndices = CoinCopyOfArray(sosIndices, sosStart[numberSOS]);
+            setReference = CoinCopyOfArray(sosReference, sosStart[numberSOS]);
             // Really need better checks
             int nMissing = 0;
 #ifndef DO_LESS_PROHIBITED
-            int n = sosStart[numberSOS];
+            int n = setStart[numberSOS];
             for (i = 0; i < n; i++) {
-              int iColumn = sosIndices[i];
+              int iColumn = setIndices[i];
               int jColumn = back[iColumn];
               if (jColumn >= 0)
-                sosIndices[i] = jColumn;
+                setIndices[i] = jColumn;
               else
                 nMissing++;
             }
@@ -9900,18 +9916,18 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
             int startSet = 0;
             int iPut = 0;
             for (int j = 0; j < numberSOS; j++) {
-              for (i = startSet; i < sosStart[j + 1]; i++) {
-                int iColumn = sosIndices[i];
+              for (i = startSet; i < setStart[j + 1]; i++) {
+                int iColumn = setIndices[i];
                 int jColumn = back[iColumn];
                 if (jColumn >= 0) {
-                  sosReference[iPut] = sosReference[i];
-                  sosIndices[iPut++] = jColumn;
+                  setReference[iPut] = setReference[i];
+                  setIndices[iPut++] = jColumn;
                 } else {
                   nMissing++;
                 }
               }
-              startSet = sosStart[j + 1];
-              sosStart[j + 1] = iPut;
+              startSet = setStart[j + 1];
+              setStart[j + 1] = iPut;
             }
 #endif
             delete[] back;
@@ -9941,11 +9957,11 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
             printGeneralMessage(model_, buffer.str());
           }
           for (iSOS = 0; iSOS < numberSOS; iSOS++) {
-            int iStart = sosStart[iSOS];
-            int n = sosStart[iSOS + 1] - iStart;
+            int iStart = setStart[iSOS];
+            int n = setStart[iSOS + 1] - iStart;
             CbcSOS *sosObject = new CbcSOS(
-              babModel_, n, sosIndices + iStart,
-              sosReference + iStart, iSOS, sosType[iSOS]);
+              babModel_, n, setIndices + iStart,
+              setReference + iStart, iSOS, sosType[iSOS]);
             if (sosPriority) {
               sosObject->setPriority(sosPriority[iSOS]);
             } else if (sosPriorityOption) {
@@ -9967,6 +9983,11 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
               sosObject->setPriority(10); // rather than 1000
             }
             objects[iSOS] = sosObject;
+          }
+          if (setStart != sosStart) {
+            delete[] setStart;
+            delete[] setIndices;
+            delete[] setReference;
           }
           // delete any existing SOS objects
           int numberObjects = babModel_->numberObjects();
@@ -10097,6 +10118,8 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
           // Do sets and priorities
           OsiObject **objects = new OsiObject *[numberSOS];
           int iSOS;
+          // As above: renumber a copy, the model keeps its sets
+          int *setIndices = sosIndices;
           if (originalColumns) {
             // redo sequence numbers
             int numberColumns = testOsiSolver->getNumCols();
@@ -10110,11 +10133,12 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
             // Really need better checks
             int nMissing = 0;
             int n = sosStart[numberSOS];
+            setIndices = CoinCopyOfArray(sosIndices, n);
             for (i = 0; i < n; i++) {
-              int iColumn = sosIndices[i];
+              int iColumn = setIndices[i];
               int jColumn = back[iColumn];
               if (jColumn >= 0)
-                sosIndices[i] = jColumn;
+                setIndices[i] = jColumn;
               else
                 nMissing++;
             }
@@ -10129,13 +10153,15 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
           for (iSOS = 0; iSOS < numberSOS; iSOS++) {
             int iStart = sosStart[iSOS];
             int n = sosStart[iSOS + 1] - iStart;
-            objects[iSOS] = new OsiSOS(testOsiSolver, n, sosIndices + iStart,
+            objects[iSOS] = new OsiSOS(testOsiSolver, n, setIndices + iStart,
               sosReference + iStart, sosType[iSOS]);
             if (sosPriority)
               objects[iSOS]->setPriority(sosPriority[iSOS]);
             else if (!prioritiesIn)
               objects[iSOS]->setPriority(10); // rather than 1000
           }
+          if (setIndices != sosIndices)
+            delete[] setIndices;
           // delete any existing SOS objects
           int numberObjects = testOsiSolver->numberObjects();
           OsiObject **oldObjects = testOsiSolver->objects();
@@ -10212,18 +10238,10 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
       solutionIn = NULL;
       free(prioritiesIn);
       prioritiesIn = NULL;
-      free(sosStart);
-      sosStart = NULL;
-      free(sosIndices);
-      sosIndices = NULL;
-      free(sosType);
-      sosType = NULL;
-      free(sosReference);
-      sosReference = NULL;
+      // Keep the SOS sets: they are part of the model, and another solve
+      // of it needs them. They go when a new model is read.
       free(cut);
       cut = NULL;
-      free(sosPriority);
-      sosPriority = NULL;
     }
     if (nodeStrategy) {
       // change default

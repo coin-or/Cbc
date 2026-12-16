@@ -51,6 +51,10 @@ jobs:
         if: ${{ matrix.arch != 'msvc' }}
         run: |
           echo "host_flag=--host=${{ matrix.arch }}-w64-mingw32" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # pkgconf is installed for every arch, msvc included. Without it,
+      # configure finds Strawberry Perl's pkg-config, which reports
+      # Windows-style paths (D:/...) unless MSYS2's perl happens to be
+      # installed, and the tests then cannot find their DLLs (see below).
       - name: Set up msys with ${{ matrix.msystem }}
         uses: msys2/setup-msys2@v2
         with:
@@ -58,6 +62,7 @@ jobs:
           install: >-
             base-devel
             git
+            pkgconf
             zip
           path-type: inherit
           msystem: ${{ matrix.msystem }}

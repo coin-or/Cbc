@@ -7970,12 +7970,24 @@ int CbcSolver::runCheckSolution(CbcParam *cbcParam, std::deque< std::string > &i
 void CbcSolver::restoreSolveStartCutoff()
 {
   const double cutoffParam = parameters_[CbcParam::CUTOFF]->dblVal();
-  if (cutoffParam == solveStartCutoffParam_) {
+  if (cutoffParam != solveStartCutoffParam_) {
+    model_.setCutoff(cutoffParam);
+  } else if (model_.solver()->getObjSense() == solveStartObjSense_) {
     model_.setDblParam(CbcModel::CbcCurrentCutoff, solveStartCutoff_);
     model_.solver()->setDblParam(OsiDualObjectiveLimit, solveStartObjectiveLimit_);
   } else {
-    model_.setCutoff(cutoffParam);
+    // -maximize or -minimize since: the solver keeps the limit multiplied by
+    // the sense, so the saved one would now cut off every LP
+    model_.setCutoff(solveStartCutoff_);
   }
+}
+
+// Drop the solutions model_ keeps from the last solve
+static void forgetKeptSolutions(CbcModel &model)
+{
+  model.deleteSolutions();
+  model.setMinimizationObjValue(COIN_DBL_MAX);
+  model.setSolutionCount(0);
 }
 
 void CbcSolver::startSolveFromUserModel()
@@ -7988,6 +8000,15 @@ void CbcSolver::startSolveFromUserModel()
     // the user gave, with the last solution as the incumbent to start from.
     for (int i = 0; i < numberColumns; i++)
       solver->setColBounds(i, solveStartLower_[i], solveStartUpper_[i]);
+    // The kept solution solves the last solve's problem. After -maximize,
+    // -minimize or -reverse its objective value is wrong and would set a
+    // wrong cutoff; after -cutoff it may not be better than the new cutoff
+    // and would be reported as optimal. Then this solve starts without it.
+    const double *objective = solver->getObjCoefficients();
+    if (solver->getObjSense() != solveStartObjSense_
+      || !std::equal(solveStartObjective_.begin(), solveStartObjective_.end(), objective)
+      || parameters_[CbcParam::CUTOFF]->dblVal() != solveStartCutoffParam_)
+      forgetKeptSolutions(model_);
     restoreSolveStartCutoff();
     // The last solve's preprocessing set model_'s mapping to its own
     // preprocessed model, and the copy of model_ this solve makes takes it
@@ -8007,6 +8028,8 @@ void CbcSolver::startSolveFromUserModel()
   solveStartCutoff_ = model_.getCutoff();
   solver->getDblParam(OsiDualObjectiveLimit, solveStartObjectiveLimit_);
   solveStartCutoffParam_ = parameters_[CbcParam::CUTOFF]->dblVal();
+  solveStartObjSense_ = solver->getObjSense();
+  solveStartObjective_.assign(solver->getObjCoefficients(), solver->getObjCoefficients() + numberColumns);
   const int *originalColumns = model_.originalColumns();
   solveStartHasOriginalColumns_ = (originalColumns != nullptr && numberColumns > 0);
   if (solveStartHasOriginalColumns_)
@@ -8023,10 +8046,9 @@ void CbcSolver::forgetPreviousSolve()
   solveStartSaved_ = false;
   solveStartLower_.clear();
   solveStartUpper_.clear();
+  solveStartObjective_.clear();
   // The solution and the original-column mapping belong to the old model
-  model_.deleteSolutions();
-  model_.setMinimizationObjValue(COIN_DBL_MAX);
-  model_.setSolutionCount(0);
+  forgetKeptSolutions(model_);
   model_.setOriginalColumns(nullptr);
   solveStartHasOriginalColumns_ = false;
   solveStartOriginalColumns_.clear();

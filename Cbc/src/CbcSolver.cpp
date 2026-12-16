@@ -1477,6 +1477,8 @@ int CbcMain1(int argc, const char *argv[],
     int column;
   } lotStruct;
   lotStruct *lotsize = NULL;
+  // Whether a solve's preprocessing gave model_ its branching objects
+  bool objectsFromSolve = false;
 #ifndef CBC_OTHER_SOLVER
   OsiClpSolverInterface *originalSolver = dynamic_cast< OsiClpSolverInterface * >(model_.solver());
   assert(originalSolver);
@@ -3547,6 +3549,14 @@ int CbcMain1(int argc, const char *argv[],
           case CBC_PARAM_ACTION_BAB: // branchAndBound
             // obsolete case STRENGTHEN:
             if (goodModel) {
+              // The last solve's preprocessing gave model_ branching objects,
+              // SOS sets included, in model_'s column numbers. This solve's
+              // copy of model_ would take them, and its preprocessing would
+              // not renumber the sets (it renumbers the solver's sets instead).
+              if (objectsFromSolve) {
+                model_.deleteObjects(false);
+                objectsFromSolve = false;
+              }
               bool miplib = type == CBC_PARAM_ACTION_MIPLIB;
               int logLevel = parameters_[slog].intValue();
               int truncateColumns = COIN_INT_MAX;
@@ -4389,6 +4399,7 @@ int CbcMain1(int argc, const char *argv[],
                                            If none then create
                                         */
                     model_.findIntegers(true);
+                    objectsFromSolve = true;
                   }
                   // Lotsizing
                   if (numberLotSizing) {
@@ -6233,6 +6244,11 @@ int CbcMain1(int argc, const char *argv[],
                       // Do sets and priorities
                       OsiObject **objects = new OsiObject *[numberSOS];
                       int iSOS;
+                      // The model's sets use its own column numbers and are kept for
+                      // later solves, so renumber copies for the preprocessed model.
+                      int *setStart = sosStart;
+                      int *setIndices = sosIndices;
+                      double *setReference = sosReference;
                       if (originalColumns) {
                         // redo sequence numbers
                         int numberColumns = babModel_->getNumCols();
@@ -6243,15 +6259,18 @@ int CbcMain1(int argc, const char *argv[],
                           back[i] = -1;
                         for (i = 0; i < numberColumns; i++)
                           back[originalColumns[i]] = i;
+                        setStart = CoinCopyOfArray(sosStart, numberSOS + 1);
+                        setIndices = CoinCopyOfArray(sosIndices, sosStart[numberSOS]);
+                        setReference = CoinCopyOfArray(sosReference, sosStart[numberSOS]);
                         // Really need better checks
                         int nMissing = 0;
 #ifndef DO_LESS_PROHIBITED
-                        int n = sosStart[numberSOS];
+                        int n = setStart[numberSOS];
                         for (i = 0; i < n; i++) {
-                          int iColumn = sosIndices[i];
+                          int iColumn = setIndices[i];
                           int jColumn = back[iColumn];
                           if (jColumn >= 0)
-                            sosIndices[i] = jColumn;
+                            setIndices[i] = jColumn;
                           else
                             nMissing++;
                         }
@@ -6259,18 +6278,18 @@ int CbcMain1(int argc, const char *argv[],
                         int startSet = 0;
                         int iPut = 0;
                         for (int j = 0; j < numberSOS; j++) {
-                          for (i = startSet; i < sosStart[j + 1]; i++) {
-                            int iColumn = sosIndices[i];
+                          for (i = startSet; i < setStart[j + 1]; i++) {
+                            int iColumn = setIndices[i];
                             int jColumn = back[iColumn];
                             if (jColumn >= 0) {
-                              sosReference[iPut] = sosReference[i];
-                              sosIndices[iPut++] = jColumn;
+                              setReference[iPut] = setReference[i];
+                              setIndices[iPut++] = jColumn;
                             } else {
                               nMissing++;
                             }
                           }
-                          startSet = sosStart[j + 1];
-                          sosStart[j + 1] = iPut;
+                          startSet = setStart[j + 1];
+                          setStart[j + 1] = iPut;
                         }
 #endif
                         delete[] back;
@@ -6299,9 +6318,9 @@ int CbcMain1(int argc, const char *argv[],
                           << CoinMessageEol;
                       }
                       for (iSOS = 0; iSOS < numberSOS; iSOS++) {
-                        int iStart = sosStart[iSOS];
-                        int n = sosStart[iSOS + 1] - iStart;
-                        CbcSOS *sosObject = new CbcSOS(babModel_, n, sosIndices + iStart, sosReference + iStart,
+                        int iStart = setStart[iSOS];
+                        int n = setStart[iSOS + 1] - iStart;
+                        CbcSOS *sosObject = new CbcSOS(babModel_, n, setIndices + iStart, setReference + iStart,
                           iSOS, sosType[iSOS]);
                         if (sosPriority) {
                           sosObject->setPriority(sosPriority[iSOS]);
@@ -6324,6 +6343,11 @@ int CbcMain1(int argc, const char *argv[],
                           sosObject->setPriority(10); // rather than 1000
                         }
                         objects[iSOS] = sosObject;
+                      }
+                      if (setStart != sosStart) {
+                        delete[] setStart;
+                        delete[] setIndices;
+                        delete[] setReference;
                       }
                       // delete any existing SOS objects
                       int numberObjects = babModel_->numberObjects();
@@ -6453,6 +6477,8 @@ int CbcMain1(int argc, const char *argv[],
                       // Do sets and priorities
                       OsiObject **objects = new OsiObject *[numberSOS];
                       int iSOS;
+                      // As above: renumber a copy, the model keeps its sets
+                      int *setIndices = sosIndices;
                       if (originalColumns) {
                         // redo sequence numbers
                         int numberColumns = testOsiSolver->getNumCols();
@@ -6466,11 +6492,12 @@ int CbcMain1(int argc, const char *argv[],
                         // Really need better checks
                         int nMissing = 0;
                         int n = sosStart[numberSOS];
+                        setIndices = CoinCopyOfArray(sosIndices, n);
                         for (i = 0; i < n; i++) {
-                          int iColumn = sosIndices[i];
+                          int iColumn = setIndices[i];
                           int jColumn = back[iColumn];
                           if (jColumn >= 0)
-                            sosIndices[i] = jColumn;
+                            setIndices[i] = jColumn;
                           else
                             nMissing++;
                         }
@@ -6485,13 +6512,15 @@ int CbcMain1(int argc, const char *argv[],
                       for (iSOS = 0; iSOS < numberSOS; iSOS++) {
                         int iStart = sosStart[iSOS];
                         int n = sosStart[iSOS + 1] - iStart;
-                        objects[iSOS] = new OsiSOS(testOsiSolver, n, sosIndices + iStart, sosReference + iStart,
+                        objects[iSOS] = new OsiSOS(testOsiSolver, n, setIndices + iStart, sosReference + iStart,
                           sosType[iSOS]);
                         if (sosPriority)
                           objects[iSOS]->setPriority(sosPriority[iSOS]);
                         else if (!prioritiesIn)
                           objects[iSOS]->setPriority(10); // rather than 1000
                       }
+                      if (setIndices != sosIndices)
+                        delete[] setIndices;
                       // delete any existing SOS objects
                       int numberObjects = testOsiSolver->numberObjects();
                       OsiObject **oldObjects = testOsiSolver->objects();
@@ -6568,18 +6597,10 @@ int CbcMain1(int argc, const char *argv[],
                   solutionIn = NULL;
                   free(prioritiesIn);
                   prioritiesIn = NULL;
-                  free(sosStart);
-                  sosStart = NULL;
-                  free(sosIndices);
-                  sosIndices = NULL;
-                  free(sosType);
-                  sosType = NULL;
-                  free(sosReference);
-                  sosReference = NULL;
+                  // Keep the SOS sets: they are part of the model, and another solve
+                  // of it needs them. They go when a new model is read.
                   free(cut);
                   cut = NULL;
-                  free(sosPriority);
-                  sosPriority = NULL;
 #ifdef COIN_HAS_ASL
                 }
 #endif
@@ -10923,6 +10944,13 @@ clp watson.mps -\nscaling off\nprimalsimplex");
         }
       }
     }
+    // A solve no longer frees the SOS sets
+#ifdef COIN_HAS_ASL
+    if (!statusUserFunction_[0])
+#endif
+      forgetModelData(priorities, branchDirection, pseudoDown,
+        pseudoUp, solutionIn, prioritiesIn, numberSOS, sosStart,
+        sosIndices, sosType, sosReference, cut, sosPriority);
     delete coinModel;
   }
 #if CBC_QUIET == 0

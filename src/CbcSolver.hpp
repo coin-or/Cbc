@@ -362,9 +362,10 @@ protected:
   /*! A solve leaves its traces in model_: postprocessing fixes the integer
       variables of model_'s solver at the solution, the solution sets
       model_'s cutoff, and preprocessing sets model_'s original-column
-      mapping. So each solve saves the column bounds, the cutoff and the
-      mapping it starts from, and the next solve of the same model starts
-      from them again (see CbcSolver::startSolveFromUserModel()). */
+      mapping and gives model_ branching objects. So each solve saves the
+      column bounds, the cutoff, the mapping and whether model_ had objects
+      when it started, and the next solve of the same model starts from them
+      again (see CbcSolver::startSolveFromUserModel()). */
   bool solveStartSaved_ = false;
   /// Column lower bounds of model_'s solver when the last solve started
   std::vector< double > solveStartLower_;
@@ -381,6 +382,8 @@ protected:
   bool solveStartHasOriginalColumns_ = false;
   /// That mapping (CbcModel::originalColumns()), if it had one
   std::vector< int > solveStartOriginalColumns_;
+  /// Whether model_ had branching objects when the last solve started
+  bool solveStartHadObjects_ = false;
 
   // --- Statistics ---
   /*! Solve statistics. Lives with the per-run state rather than the

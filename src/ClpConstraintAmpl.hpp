@@ -6,6 +6,7 @@
 #define ClpConstraintAmpl_H
 
 #include "ClpConstraint.hpp"
+#include "CbcConfig.h"
 
 //#############################################################################
 

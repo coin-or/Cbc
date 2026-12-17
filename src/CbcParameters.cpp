@@ -568,10 +568,15 @@ int CbcParameters::matches(std::string field, int &numberMatches)
   "'root' lets CBC run the cut generator generate only at the root node. "    \
   "Value 'ifmove' lets CBC use the cut generator in the tree if it looks as " \
   "if it is doing some good and moves the objective value. Value 'forceon' "  \
-  "turns on the cut generator and forces CBC to use it at every node. Value " \
-  "'auto' (the default) keeps the built-in setting unless autoTuneCuts "      \
-  "recognises the problem class and picks a better one; any value given "     \
-  "explicitly always overrides the automatic choice.\n"
+  "turns on the cut generator and forces CBC to use it at every node.\n"
+
+// appended to the long help of the cut parameters that accept 'auto'
+// (CbcProblemClassifier::autoCutParams(), see setAutoAllowed() below)
+#define CUTS_AUTO_LONGHELP                                                    \
+  "\nIf this parameter is not given, or is given as 'auto', CBC uses the "    \
+  "default setting unless autoTuneCuts recognises the problem class and "     \
+  "picks a better one; a value given explicitly always overrides the "        \
+  "automatic choice."
 
 #define HEURISTICS_LONGHELP                                                  \
   "Value 'on' means to use the heuristic in each node of the tree, i.e. "    \
@@ -1097,8 +1102,13 @@ void CbcParameters::setDefaults(int strategy)
     // Value 'auto' = built-in default, unless autoTuneCuts picks for the class
     {
       const std::vector< int > &autoCodes = CbcProblemClassifier::autoCutParams();
-      for (size_t i = 0; i < autoCodes.size(); ++i)
-        parameters_[autoCodes[i]]->setAutoAllowed();
+      for (size_t i = 0; i < autoCodes.size(); ++i) {
+        CoinParam *param = parameters_[autoCodes[i]];
+        param->setAutoAllowed();
+        // setDefaults() is public, so don't append the text twice
+        if (param->longHelp().find("autoTuneCuts") == std::string::npos)
+          param->setLongHelp(param->longHelp() + CUTS_AUTO_LONGHELP);
+      }
     }
     parameters_[CbcParam::COMBINE]->setDefault("off");
     parameters_[CbcParam::CROSSOVER]->setDefault("off");

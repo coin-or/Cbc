@@ -215,6 +215,11 @@ CbcTreeLocal::CbcTreeLocal(const CbcTreeLocal &rhs)
   , searchType_(rhs.searchType_)
   , refine_(rhs.refine_)
 {
+  // The destructor deletes the nodes in nodes_, and CbcTree(rhs) copied
+  // the pointers, so the copy would free the original's nodes. Start the
+  // copy empty: the nodes belong to the tree they were pushed onto. (The
+  // CbcModel copies made for threads throw their tree away anyway.)
+  nodes_.clear();
   cut_ = rhs.cut_;
   fixedCut_ = rhs.fixedCut_;
   if (rhs.localNode_)
@@ -253,7 +258,11 @@ CbcTreeLocal &
 CbcTreeLocal::operator=(const CbcTreeLocal &rhs)
 {
   if (this != &rhs) {
+    // This tree owns its nodes (see the destructor); don't take rhs's.
+    for (CbcNode *node : nodes_)
+      delete node;
     CbcTree::operator=(rhs);
+    nodes_.clear();
     saveNumberSolutions_ = rhs.saveNumberSolutions_;
     cut_ = rhs.cut_;
     fixedCut_ = rhs.fixedCut_;
@@ -1094,6 +1103,11 @@ CbcTreeVariable::CbcTreeVariable(const CbcTreeVariable &rhs)
   , searchType_(rhs.searchType_)
   , refine_(rhs.refine_)
 {
+  // The destructor deletes the nodes in nodes_, and CbcTree(rhs) copied
+  // the pointers, so the copy would free the original's nodes. Start the
+  // copy empty: the nodes belong to the tree they were pushed onto. (The
+  // CbcModel copies made for threads throw their tree away anyway.)
+  nodes_.clear();
   cut_ = rhs.cut_;
   fixedCut_ = rhs.fixedCut_;
   if (rhs.localNode_)
@@ -1132,7 +1146,11 @@ CbcTreeVariable &
 CbcTreeVariable::operator=(const CbcTreeVariable &rhs)
 {
   if (this != &rhs) {
+    // This tree owns its nodes (see the destructor); don't take rhs's.
+    for (CbcNode *node : nodes_)
+      delete node;
     CbcTree::operator=(rhs);
+    nodes_.clear();
     saveNumberSolutions_ = rhs.saveNumberSolutions_;
     cut_ = rhs.cut_;
     fixedCut_ = rhs.fixedCut_;

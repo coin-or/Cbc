@@ -362,18 +362,10 @@ static int numberPrintingColumns(const OsiSolverInterface * solver)
 #endif
 }
 
-// An import or restore replaces the model. A solve leaves its solution, its
-// objective value and its mapping to the preprocessed model in model; they
-// belong to the old model, so drop them. The next solve copies model, and
-// the copy read the old arrays for the new number of columns (past their
-// end when the new model is larger). Also put back the cutoff the user set,
-// if any: the solve after an import ran without it.
-static void forgetPreviousSolve(CbcModel &model, double userCutoff)
+// Put back the cutoff the user set with -cutoff, if any. A solve sets
+// model's cutoff (and its solver's dual objective limit) from its solution.
+static void restoreUserCutoff(CbcModel &model, double userCutoff)
 {
-  model.deleteSolutions();
-  model.setMinimizationObjValue(COIN_DBL_MAX);
-  model.setSolutionCount(0);
-  model.setOriginalColumns(NULL);
   if (userCutoff < 1.0e50) {
     // as -cutoff sets it
     model.setCutoff(userCutoff);
@@ -387,6 +379,21 @@ static void forgetPreviousSolve(CbcModel &model, double userCutoff)
     if (solver)
       solver->setDblParam(OsiDualObjectiveLimit, COIN_DBL_MAX * solver->getObjSense());
   }
+}
+
+// An import or restore replaces the model. A solve leaves its solution, its
+// objective value and its mapping to the preprocessed model in model; they
+// belong to the old model, so drop them. The next solve copies model, and
+// the copy read the old arrays for the new number of columns (past their
+// end when the new model is larger). Also put back the cutoff the user set,
+// if any: the solve after an import ran without it.
+static void forgetPreviousSolve(CbcModel &model, double userCutoff)
+{
+  model.deleteSolutions();
+  model.setMinimizationObjValue(COIN_DBL_MAX);
+  model.setSolutionCount(0);
+  model.setOriginalColumns(NULL);
+  restoreUserCutoff(model, userCutoff);
   // A solve with preprocessing gives model branching objects for the old
   // model's columns. The next solve would use them.
   model.deleteObjects(false);
@@ -427,6 +434,91 @@ static void forgetModelData(int *&priorities, int *&branchDirection,
   free(sosPriority);
   sosPriority = NULL;
 }
+
+// What the last solve of the current model started from. A solve leaves its
+// traces in model: postprocessing fixes the integer variables of model's
+// solver at the solution, the solution sets model's cutoff (and the solver's
+// dual objective limit), and preprocessing sets model's mapping to its
+// preprocessed model. A second solve then solved what the first one left:
+// with every integer variable fixed and the cutoff just below that solution's
+// value, preprocessing said "infeasible", or the root LP reached the cutoff
+// and the first solve's solution was reported as optimal, even after a solve
+// that stopped on the time limit. So each solve saves the column bounds and
+// mapping it starts from, and the next solve of the same model starts from
+// them again, with the user's cutoff. model keeps the last solution, which
+// the next solve starts from if the objective and the user's cutoff are the
+// same.
+class CbcSolveStart {
+public:
+  CbcSolveStart()
+    : saved_(false)
+    , objSense_(1.0)
+    , userCutoff_(COIN_DBL_MAX)
+    , hasOriginalColumns_(false)
+  {
+  }
+  // Start of a solve: put back what the last solve started from, if there
+  // was one, then save it for the next solve. userCutoff is the -cutoff
+  // value.
+  void start(CbcModel &model, double userCutoff)
+  {
+    OsiSolverInterface *solver = model.solver();
+    const int numberColumns = solver->getNumCols();
+    if (saved_ && static_cast< int >(lower_.size()) == numberColumns) {
+      for (int i = 0; i < numberColumns; i++)
+        solver->setColBounds(i, lower_[i], upper_[i]);
+      // The user's cutoff rather than the one the last solve started with:
+      // the objective sense may have changed since, and the solver keeps its
+      // objective limit multiplied by the sense.
+      restoreUserCutoff(model, userCutoff);
+      model.setOriginalColumns(hasOriginalColumns_ ? &originalColumns_[0] : NULL,
+        numberColumns);
+      // The last solution stays as the incumbent to start from, unless the
+      // objective changed since (-maximize, -minimize, -reverse): its value
+      // would be wrong; or -cutoff was given since: the solution may not be
+      // better than the new cutoff and would be reported as optimal
+      if (solver->getObjSense() != objSense_
+        || !std::equal(objective_.begin(), objective_.end(), solver->getObjCoefficients())
+        || userCutoff != userCutoff_) {
+        model.deleteSolutions();
+        model.setMinimizationObjValue(COIN_DBL_MAX);
+        model.setSolutionCount(0);
+      }
+    }
+    saved_ = true;
+    lower_.assign(solver->getColLower(), solver->getColLower() + numberColumns);
+    upper_.assign(solver->getColUpper(), solver->getColUpper() + numberColumns);
+    objSense_ = solver->getObjSense();
+    objective_.assign(solver->getObjCoefficients(), solver->getObjCoefficients() + numberColumns);
+    userCutoff_ = userCutoff;
+    const int *originalColumns = model.originalColumns();
+    hasOriginalColumns_ = originalColumns != NULL && numberColumns > 0;
+    if (hasOriginalColumns_)
+      originalColumns_.assign(originalColumns, originalColumns + numberColumns);
+    else
+      originalColumns_.clear();
+  }
+  // A new model was read
+  void forget()
+  {
+    saved_ = false;
+    lower_.clear();
+    upper_.clear();
+    objective_.clear();
+    hasOriginalColumns_ = false;
+    originalColumns_.clear();
+  }
+
+private:
+  bool saved_;
+  std::vector< double > lower_;
+  std::vector< double > upper_;
+  double objSense_;
+  std::vector< double > objective_;
+  double userCutoff_;
+  bool hasOriginalColumns_;
+  std::vector< int > originalColumns_;
+};
 
 /*
   CbcSolver class definitions
@@ -1479,6 +1571,8 @@ int CbcMain1(int argc, const char *argv[],
   lotStruct *lotsize = NULL;
   // Whether a solve's preprocessing gave model_ its branching objects
   bool objectsFromSolve = false;
+  // What the last solve of this model started from
+  CbcSolveStart solveStart;
 #ifndef CBC_OTHER_SOLVER
   OsiClpSolverInterface *originalSolver = dynamic_cast< OsiClpSolverInterface * >(model_.solver());
   assert(originalSolver);
@@ -3557,6 +3651,10 @@ int CbcMain1(int argc, const char *argv[],
                 model_.deleteObjects(false);
                 objectsFromSolve = false;
               }
+              // Solve the model the user gave, not the one the last solve
+              // left behind
+              if (type == CBC_PARAM_ACTION_BAB)
+                solveStart.start(model_, parameters_[whichParam(CBC_PARAM_DBL_CUTOFF, parameters_)].doubleValue());
               bool miplib = type == CBC_PARAM_ACTION_MIPLIB;
               int logLevel = parameters_[slog].intValue();
               int truncateColumns = COIN_INT_MAX;
@@ -7854,6 +7952,15 @@ int CbcMain1(int argc, const char *argv[],
               if (babModel_->getMinimizationObjValue() < 1.0e50 && type == CBC_PARAM_ACTION_BAB) {
                 // post process
                 int n;
+#ifndef CBC_OTHER_SOLVER
+                // The final resolves below get the time left, and the limit
+                // stays in model_'s solver; keep its own (absolute times, or
+                // -1 for none) to put back afterwards
+                double saveMaxSeconds;
+                double saveMaxWallSeconds;
+                originalSolver->getModelPtr()->getDblParam(ClpMaxSeconds, saveMaxSeconds);
+                originalSolver->getModelPtr()->getDblParam(ClpMaxWallSeconds, saveMaxWallSeconds);
+#endif
                 if (preProcess) {
                   n = saveSolver->getNumCols();
                   bestSolution = new double[n];
@@ -8106,6 +8213,14 @@ int CbcMain1(int argc, const char *argv[],
 #endif
                   }
                   //assert(originalSolver->isProvenOptimal());
+                }
+                // Put back the time limits of model_'s solver. After a solve
+                // stopped on time, the time left was 0, and the first LP of
+                // the next solve, or of the next model read, stopped at once
+                {
+                  ClpSimplex *lp = originalSolver->getModelPtr();
+                  lp->setMaximumSeconds(saveMaxSeconds < 0.0 ? -1.0 : CoinMax(saveMaxSeconds - CoinCpuTime(), 0.0));
+                  lp->setMaximumWallSeconds(saveMaxWallSeconds < 0.0 ? -1.0 : CoinMax(saveMaxWallSeconds - CoinWallclockTime(), 0.0));
                 }
 #endif
                 checkSOS(babModel_, babModel_->solver());
@@ -8590,6 +8705,7 @@ int CbcMain1(int argc, const char *argv[],
                 goodModel = true;
 #endif
                 forgetPreviousSolve(model_, parameters_[whichParam(CBC_PARAM_DBL_CUTOFF, parameters_)].doubleValue());
+                solveStart.forget();
                 time2 = useCpuTime ? CoinCpuTime() : CoinGetTimeOfDay();
 #ifdef COIN_HAS_ASL
                 totalTime += time2 - time1;
@@ -9692,6 +9808,7 @@ int CbcMain1(int argc, const char *argv[],
                 delete[] lotsize;
                 lotsize = NULL;
                 forgetPreviousSolve(model_, parameters_[whichParam(CBC_PARAM_DBL_CUTOFF, parameters_)].doubleValue());
+                solveStart.forget();
                 time2 = useCpuTime ? CoinCpuTime() : CoinGetTimeOfDay();
 #ifdef COIN_HAS_ASL
                 totalTime += time2 - time1;

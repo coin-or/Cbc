@@ -17,7 +17,9 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 # any build, including out-of-source builds such as those of coinbrew and
 # the generic CI: the in-process tests that build their own fixtures
 # (also run by run-mip-sanity-tests, see below) and, if the Sample data is
-# available, a solve of p0033 with the cbc executable.
+# available, a solve of p0033 with the cbc executable. In a build without
+# ASL it also checks that `cbc dummy -AMPL -stop` says "No match for AMPL":
+# Pyomo runs that to see whether cbc can read .nl files.
 
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
@@ -31,6 +33,10 @@ test: $(QUICK_TESTS)
 	done
 if COIN_HAS_SAMPLE
 	../src/cbc$(EXEEXT) `$(CYGPATH_W) $(SAMPLE_DATA)/p0033.mps` -solve -quit
+endif
+if !COIN_HAS_ASL
+	@../src/cbc$(EXEEXT) dummy -AMPL -stop | grep 'No match for AMPL' > /dev/null || \
+	  { echo "cbc dummy -AMPL -stop: no 'No match for AMPL'" ; exit 1 ; }
 endif
 
 ########################################################################

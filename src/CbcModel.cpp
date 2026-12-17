@@ -2120,6 +2120,17 @@ void CbcModel::branchAndBound(int doStatistics)
   int saveMoreSpecialOptions = moreSpecialOptions_;
   if (dynamic_cast< CbcTreeLocal * >(tree_))
     specialOptions_ |= 4096 + 8192;
+  if (numberThreads_ && (dynamic_cast< CbcTreeLocal * >(tree_) || dynamic_cast< CbcTreeVariable * >(tree_))) {
+    /* Local tree search takes an empty node list to mean that the current
+       neighbourhood has been searched, and then reverses the local branching
+       cut or stops. With threads the list is empty whenever the threads hold
+       all the open nodes, so the search ended early and reported wrong optima
+       (#520). Search without threads. */
+    handler_->message(CBC_GENERAL, messages_)
+      << "Local tree search does not work with threads - searching without threads"
+      << CoinMessageEol;
+    numberThreads_ = 0;
+  }
   {
     OsiClpSolverInterface *clpSolver = dynamic_cast< OsiClpSolverInterface * >(solver_);
     if (clpSolver) {

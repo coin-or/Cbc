@@ -73,18 +73,17 @@ make_build_info
 
 echo "### With Microsoft Visual Studio
 
-For Microsoft Visual C++ users, there are project files for version 10
-available in the \`MSVisualStudio\` directory. First, obtain the source code
-using either a Windows git client or download a snapshot. In MSVC++ Version
-10, open the solution file (this should be converted to whatever version of
-MSVC+ you are using) and build the Cbc project. The code should build out of
-the box with default settings.
+The recommended way to build Cbc with the Visual Studio compiler is from the
+command line, using the procedure for Unix-like environments in an MSYS2 shell:
+make sure the \`cl\` compiler is in your path and add \`--enable-msvc\` to the
+build command of \`coinbrew\`. This builds DLLs and import libraries, and it is
+how the MSVC binaries attached to releases are built.
 
-It is also possible to build Cbc with the Visual Studio compiler from the
-command line using the procedure for Unix-like environments, using the Msys2
-shell or CYGWIN. This is the recommended and best-supported way of building
-Cbc in Windows from source. To do so, make sure the \`cl\` compiler is in your
-path and add \`--enable-msvc to build command of \`coinbrew\`.  
+For the Visual Studio IDE, there is a solution for Visual Studio 2022 in
+\`MSVisualStudio/v17\`. It builds static libraries and the \`cbc\` executable,
+and expects the source code of CoinUtils, Osi, Clp, Cgl and Cbc side by side,
+as \`coinbrew fetch\` leaves it. Project files for older versions of Visual
+Studio were removed, since they could no longer build the code.
 
 If you want to build a *parallel version* of CBC using Visual Studio you can
 following instructions: (thanks to Tobias Stengel and Alexis Guigue).
@@ -92,8 +91,11 @@ following instructions: (thanks to Tobias Stengel and Alexis Guigue).
 Assumptions:
 
 - A VS solution with all necessary projects (libCbc, libClp, libCbcSolver,
-  libCgl, libCoinUtils, libOsi, libOsiCbc, libOsiClp). The project files can
-  be found inside the \`MSVisualStudio\` folders. 
+  libCgl, libCoinUtils, libOsi, libOsiCbc, libOsiClp), such as the one in
+  \`MSVisualStudio/v17\`. Its \`ReleaseParallel\` configuration already defines
+  \`CBC_THREAD\` in libCbc, libCbcSolver and cbc (step 1) and links
+  \`pthread.lib\` (step 2); set its include and library paths to your pthreads
+  build.
 
 Steps (based on VS 2013):
 

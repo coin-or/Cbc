@@ -29,14 +29,23 @@
  * coin-or/Cgl#168). The SOS set is passed as a CbcSOS object, as the C
  * interface does.
  *
+ * slowfbbt (two continuous columns, three rows, optimum 156/35) is feasible,
+ * but the bounds that FBBT derives for it converge slowly: tightening s and c
+ * once each leaves 7/8 of the remaining gap. CbcBoundPropagation took that for
+ * a proof of infeasibility and the solve was skipped (h-g-s/cbcbox#3). On
+ * poscycle (x1 - x0 >= 5 and x0 - x1 >= 5) FBBT never stops by itself; the
+ * model must still end up infeasible.
+ *
  * Usage: preprocess-optimum-test
  * Exit code: 0 = all checks passed, 1 = one or more checks failed.
  */
 
+#include "CbcBoundPropagation.hpp"
 #include "CbcModel.hpp"
 #include "CbcSOS.hpp"
 #include "CbcSolver.hpp"
 #include "CoinPackedMatrix.hpp"
+#include "CoinTime.hpp"
 #include "OsiClpSolverInterface.hpp"
 
 #include <cmath>
@@ -216,6 +225,70 @@ void solveAndCheck(const char *name, const Model &m, double optimum,
     "objective of the returned solution is the optimum");
 }
 
+/* Loads m with continuous columns in [0, inf). */
+void loadContinuous(const Model &m, OsiClpSolverInterface &solver)
+{
+  load(m, solver);
+  for (int j = 0; j < solver.getNumCols(); j++) {
+    solver.setContinuous(j);
+    solver.setColUpper(j, COIN_DBL_MAX);
+  }
+}
+
+/* Runs bound propagation on m, then solves the LP. If feasible is true,
+ * propagation must not call m infeasible and the LP must end at the optimum.
+ * Otherwise one of the two has to find m infeasible. */
+void propagateAndCheck(const char *name, const Model &m, bool feasible,
+  double optimum, CbcBoundPropagation::Level level)
+{
+  printf("%s, bound propagation level %d:\n", name, static_cast< int >(level));
+  OsiClpSolverInterface solver;
+  loadContinuous(m, solver);
+  CbcBoundPropagation propagation;
+  const bool propagated = propagation.run(&solver, NULL, 0, level, 100, true,
+    60.0, CoinGetTimeOfDay());
+  solver.initialSolve();
+  if (!feasible) {
+    check(!propagated || solver.isProvenPrimalInfeasible(),
+      "the model is infeasible");
+    return;
+  }
+  check(propagated, "bound propagation does not claim infeasibility");
+  check(solver.isProvenOptimal(), "the LP is optimal");
+  check(fabs(solver.getObjValue() - optimum) <= 1.0e-6,
+    "objective is the optimum");
+}
+
+/* slowfbbt: columns s c */
+Model slowfbbt()
+{
+  const double inf = COIN_DBL_MAX;
+  Model m;
+  m.sense = 1.0;
+  m.cost.push_back(0.04);
+  m.cost.push_back(0.4);
+  const int both[] = { 0, 1 };
+  const double r1[] = { 2.45, 7.2 }, r2[] = { 35, 450 }, r3[] = { 0.35, 0.9 };
+  m.rows.push_back(row(both, r1, 2, 100, inf)); // 2.45 s + 7.2 c >= 100
+  m.rows.push_back(row(both, r2, 2, 2500, inf)); // 35 s + 450 c >= 2500
+  m.rows.push_back(row(both, r3, 2, -inf, 13)); // 0.35 s + 0.9 c <= 13
+  return m;
+}
+
+/* poscycle: columns x0 x1 */
+Model poscycle()
+{
+  const double inf = COIN_DBL_MAX;
+  Model m;
+  m.sense = 1.0;
+  m.cost.assign(2, 1.0);
+  const int both[] = { 0, 1 };
+  const double r1[] = { -1, 1 }, r2[] = { 1, -1 };
+  m.rows.push_back(row(both, r1, 2, 5, inf)); // x1 - x0 >= 5
+  m.rows.push_back(row(both, r2, 2, 5, inf)); // x0 - x1 >= 5
+  return m;
+}
+
 } // namespace
 
 int main()
@@ -229,6 +302,12 @@ int main()
   solveAndCheck("s11, minimize the negated costs", s11(1.0), -7.0, defaults);
   solveAndCheck("sos010row", sos010row(), 6.0, defaults);
   solveAndCheck("sos010row", sos010row(), 6.0, tune6);
+  const CbcBoundPropagation::Level levels[] = { CbcBoundPropagation::MILPbt,
+    CbcBoundPropagation::Fixpoint };
+  for (int i = 0; i < 2; i++) {
+    propagateAndCheck("slowfbbt", slowfbbt(), true, 156.0 / 35.0, levels[i]);
+    propagateAndCheck("poscycle", poscycle(), false, 0.0, levels[i]);
+  }
 
   if (g_failures) {
     printf("%d check(s) failed\n", g_failures);

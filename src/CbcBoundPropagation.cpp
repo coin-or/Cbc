@@ -317,19 +317,17 @@ bool CbcBoundPropagation::run(OsiSolverInterface *solver,
   // (e.g. x1 - x0 >= 5 and x0 - x1 >= 5 imply 0 >= 10) — NOT merely "FBBT
   // gave up too early". Our round-robin, dirty-row FBBT sweep is a Jacobi-style
   // generalisation of the same relaxation (rows may touch more than 2
-  // variables), and the same argument applies: if round-to-round tightening
-  // has not decayed after touring the full variable set once (nCols rounds)
-  // it cannot be legitimate slow convergence — a converging system must show
-  // shrinking deltas well within that many rounds — so it must be a cycle.
+  // variables), but there the argument is not a proof: with general
+  // coefficients a feasible system can also converge slowly, each round
+  // leaving a share of the gap that can be arbitrarily close to 1.
   //
   // We detect this directly (not by an arbitrary hard round cap): track the
   // total tightening magnitude (sum of |ΔLB|+|ΔUB|) applied per round. Once
   // more than nCols rounds have elapsed with no fixings (a fixing legitimately
   // changes the system and resets the window) and the magnitude has not
-  // decayed by at least half compared to nCols rounds earlier, declare
-  // infeasibility right away — this is both CORRECT (matches what the LP
-  // resolve that follows would eventually discover via a Farkas ray) and much
-  // FASTER (fires within ~nCols rounds instead of spinning indefinitely).
+  // decayed by at least half compared to nCols rounds earlier, stop here
+  // instead of spinning indefinitely. The bounds found so far are valid, and
+  // the LP resolve that follows discovers a cycle via a Farkas ray.
   std::vector< double > roundDeltaHistory;
   const int divergenceWindow = std::max(10, nCols);
 
@@ -731,37 +729,33 @@ bool CbcBoundPropagation::run(OsiSolverInterface *solver,
               }
             }
           }
-          infeasibleCol_ = worstCol;
-          infeasibleRow_ = witnessRow;
-          stopReason_ = InfeasibleDetected;
+          stopReason_ = NotConverging;
           timeUsed_ = (useElapsed ? CoinGetTimeOfDay() : CoinCpuTime()) - t0;
 
           if (logLevel >= 1) {
-            const std::string colName = (infeasibleCol_ >= 0 && infeasibleCol_ < solver->getNumCols())
-              ? solver->getColName(infeasibleCol_)
+            const std::string colName = (worstCol >= 0 && worstCol < solver->getNumCols())
+              ? solver->getColName(worstCol)
               : "(unknown)";
-            if (infeasibleRow_ >= 0) {
-              const std::string rowName = (infeasibleRow_ < solver->getNumRows())
-                ? solver->getRowName(infeasibleRow_)
+            if (witnessRow >= 0) {
+              const std::string rowName = (witnessRow < solver->getNumRows())
+                ? solver->getRowName(witnessRow)
                 : "(unknown)";
-              printf("  Bound tightening: INFEASIBLE -- FBBT divergence detected"
+              printf("  Bound tightening: stopped -- FBBT not converging"
                      " after %d round(s) with no decaying progress"
                      " (col %d (%s) still moving by %.3g per round,"
-                     " row %d (%s), %.3f s -- a Bellman-Ford"
-                     " positive-cycle certificate).\n",
-                static_cast< int >(roundDeltaHistory.size()), infeasibleCol_,
-                colName.c_str(), deltaNow, infeasibleRow_, rowName.c_str(), timeUsed_);
+                     " row %d (%s), %.3f s).\n",
+                static_cast< int >(roundDeltaHistory.size()), worstCol,
+                colName.c_str(), deltaNow, witnessRow, rowName.c_str(), timeUsed_);
             } else {
-              printf("  Bound tightening: INFEASIBLE -- FBBT divergence detected"
+              printf("  Bound tightening: stopped -- FBBT not converging"
                      " after %d round(s) with no decaying progress"
-                     " (col %d (%s) still moving by %.3g per round), %.3f s"
-                     " -- a Bellman-Ford positive-cycle certificate.\n",
-                static_cast< int >(roundDeltaHistory.size()), infeasibleCol_,
+                     " (col %d (%s) still moving by %.3g per round), %.3f s.\n",
+                static_cast< int >(roundDeltaHistory.size()), worstCol,
                 colName.c_str(), deltaNow, timeUsed_);
             }
             fflush(stdout);
           }
-          return false;
+          break;
         }
       }
     }

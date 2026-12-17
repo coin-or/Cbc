@@ -384,6 +384,10 @@ protected:
   std::vector< int > solveStartOriginalColumns_;
   /// Whether model_ had branching objects when the last solve started
   bool solveStartHadObjects_ = false;
+  /// The objective sense of model_'s solver when the last solve started
+  double solveStartObjSense_ = 1.0;
+  /// The objective coefficients of model_'s solver when the last solve started
+  std::vector< double > solveStartObjective_;
 
   // --- Statistics ---
   /*! Solve statistics. Lives with the per-run state rather than the
@@ -1013,8 +1017,9 @@ private:
   /** Start of each branch and bound. If an earlier solve of the same model
       has run, put back the column bounds of model_'s solver and the cutoff
       that solve started from (a cutoff given since wins). model_ keeps that
-      solve's solution, which this solve starts from. Then save the bounds
-      and cutoff for the next solve.
+      solve's solution, which this solve starts from, unless the objective
+      or the cutoff changed since (-maximize, -minimize, -reverse, -cutoff).
+      Then save the bounds, cutoff and objective for the next solve.
   */
   void startSolveFromUserModel();
 
@@ -1031,7 +1036,9 @@ private:
   void forgetModelData();
 
   /** Put back the cutoff and dual objective limit saved by
-      startSolveFromUserModel(), or apply a -cutoff given since. */
+      startSolveFromUserModel(), or apply a -cutoff given since. After a
+      change of objective sense, the cutoff is set again instead, since the
+      solver keeps the limit multiplied by the sense. */
   void restoreSolveStartCutoff();
 
   /** Handle the new first phase of the BAB pipeline: bound propagation +

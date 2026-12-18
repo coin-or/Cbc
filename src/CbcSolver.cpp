@@ -12536,7 +12536,8 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       if (parameters[CbcParam::FPUMPITS]->intVal() == 0)
         parameters[CbcParam::FPUMPITS]->setVal(30);
       parameters[CbcParam::FPUMPTUNE]->setVal(1005043);
-      parameters[CbcParam::PROCESSTUNE]->setVal(7);
+      // show the value preprocessing uses (tunePreProcess above)
+      parameters[CbcParam::PROCESSTUNE]->setVal(6 | 512);
       parameters[CbcParam::PROBINGCUTS]->setVal("ifmove");
       // parameters[iParam]->setVal("forceOnStrong");
       // probingMode = 8;

@@ -164,9 +164,9 @@ int main(int argc, const char *argv[])
   model = solver->getModelPtr();
   CbcSolverUsefulData cbcData;
 #ifndef CBC_NO_INTERRUPT
-  cbcData.useSignalHandler_ = true;
+  cbcData.enableSignalHandler();
 #endif
-  cbcData.noPrinting_ = false;
+  cbcData.enablePrinting();
   // initialize
   CbcMain0(modelA, cbcData);
   /* Now go into code for standalone solver

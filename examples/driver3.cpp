@@ -131,8 +131,8 @@ int main(int argc, const char *argv[])
     for (iColumn = 0; iColumn < numberColumns; iColumn++) {
       double value = solution[iColumn];
       if (fabs(value) > 1.0e-7 && solver->isInteger(iColumn))
-        std::cout << std::setw(6) << iColumn << " " << std::setw(8) << setiosflags(std::ios::left) << solver->getColName(iColumn)
-                  << resetiosflags(std::ios::adjustfield) << std::setw(14) << " " << value << std::endl;
+        std::cout << std::setw(6) << iColumn << " " << std::setw(8) << std::setiosflags(std::ios::left) << solver->getColName(iColumn)
+                  << std::resetiosflags(std::ios::adjustfield) << std::setw(14) << " " << value << std::endl;
     }
 #else
     // names may not be in current solver - use original
@@ -140,8 +140,8 @@ int main(int argc, const char *argv[])
     for (iColumn = 0; iColumn < numberColumns; iColumn++) {
       double value = solution[iColumn];
       if (fabs(value) > 1.0e-7 && solver->isInteger(iColumn))
-        std::cout << std::setw(6) << iColumn << " " << std::setw(8) << setiosflags(std::ios::left) << solver1.getModelPtr()->columnName(iColumn)
-                  << resetiosflags(std::ios::adjustfield) << std::setw(14) << " " << value << std::endl;
+        std::cout << std::setw(6) << iColumn << " " << std::setw(8) << std::setiosflags(std::ios::left) << solver1.getModelPtr()->columnName(iColumn)
+                  << std::resetiosflags(std::ios::adjustfield) << std::setw(14) << " " << value << std::endl;
     }
 #endif
     std::cout << "--------------------------------------" << std::endl;

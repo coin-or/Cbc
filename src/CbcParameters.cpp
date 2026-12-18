@@ -2383,9 +2383,9 @@ void CbcParameters::addCbcSolverKwdParams()
     "off: reuse the current model and basis without presolve. "
     "on: presolve each reoptimization and postsolve back to the original rows "
     "and columns; this adds overhead and can lose warm-start benefits.");
-  parameters_[CbcParam::REOPTPRESOLVE]->appendKwd("auto", 0);
-  parameters_[CbcParam::REOPTPRESOLVE]->appendKwd("off", 1);
-  parameters_[CbcParam::REOPTPRESOLVE]->appendKwd("on", 2);
+  parameters_[CbcParam::REOPTPRESOLVE]->appendKwd("auto", CbcParameters::ReoptPresolveAuto);
+  parameters_[CbcParam::REOPTPRESOLVE]->appendKwd("off", CbcParameters::ReoptPresolveOff);
+  parameters_[CbcParam::REOPTPRESOLVE]->appendKwd("on", CbcParameters::ReoptPresolveOn);
 
   parameters_[CbcParam::RANKCONFLICTTYPE]->setup(
     "rankConflictType",
@@ -3764,9 +3764,9 @@ void CbcParameters::addCbcSolverIntParams()
     "  after: disable FPump only after original-model SppGrasp returns a "
     "real-feasible improving solution. Explicit -feas always takes precedence.",
     CoinParam::displayPriorityLow);
-  parameters_[CbcParam::SPPGRASPFPUMP]->appendKwd("auto", 0);
-  parameters_[CbcParam::SPPGRASPFPUMP]->appendKwd("on", 1);
-  parameters_[CbcParam::SPPGRASPFPUMP]->appendKwd("after", 2);
+  parameters_[CbcParam::SPPGRASPFPUMP]->appendKwd("auto", CbcParameters::SppFpumpAuto);
+  parameters_[CbcParam::SPPGRASPFPUMP]->appendKwd("on", CbcParameters::SppFpumpOn);
+  parameters_[CbcParam::SPPGRASPFPUMP]->appendKwd("after", CbcParameters::SppFpumpAfter);
   parameters_[CbcParam::SPPGRASPFPUMP]->setDefault("on");
 
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->setup(
@@ -3794,19 +3794,19 @@ void CbcParameters::addCbcSolverIntParams()
     "pass; other explicit root orderings skip it unless "
     "-sppGraspRootKeepOriginal is on. Explicit -feas settings are honored.",
     CoinParam::displayPriorityLow);
-  parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd("legacy", 0);
-  parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd("spp-fpump", 1);
+  parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd("legacy", CbcParameters::SppSeqLegacy);
+  parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd("spp-fpump", CbcParameters::SppSeqSppFpump);
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd(
-    "spp-fpump-if-no-feasible", 2);
-  parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd("fpump-spp", 3);
+    "spp-fpump-if-no-feasible", CbcParameters::SppSeqSppFpumpIfNoFeasible);
+  parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd("fpump-spp", CbcParameters::SppSeqFpumpSpp);
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd(
-    "fpump-spp-guide", 4);
+    "fpump-spp-guide", CbcParameters::SppSeqFpumpSppGuide);
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd(
-    "spp-fpump-staged", 5);
+    "spp-fpump-staged", CbcParameters::SppSeqSppFpumpStaged);
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd(
-    "spp-fpump-upfront", 6);
+    "spp-fpump-upfront", CbcParameters::SppSeqSppFpumpUpfront);
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->appendKwd(
-    "spp-fpump-short", 7);
+    "spp-fpump-short", CbcParameters::SppSeqSppFpumpShort);
   parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->setDefault("legacy");
 
   parameters_[CbcParam::SPPGRASPNATIVEPRELP]->setup(

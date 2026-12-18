@@ -380,6 +380,58 @@ public:
     ProbClassEndMarker
   };
 
+  /*! \brief Presolve for reoptimization (reoptPresolve)
+
+      getReoptPresolve() and setReoptPresolve() use -1 (auto), 0 (off) and
+      1 (on), that is, these values minus ReoptPresolveOff.
+  */
+  enum ReoptPresolve {
+    ReoptPresolveAuto = 0,
+    ReoptPresolveOff,
+    ReoptPresolveOn,
+    ReoptPresolveEndMarker
+  };
+
+  /*! \brief Root ordering of SppGrasp and the feasibility pump
+      (sppGraspRootSequence); see the keyword help for each
+
+      - SppSeqLegacy: legacy
+      - SppSeqSppFpump: spp-fpump
+      - SppSeqSppFpumpIfNoFeasible: spp-fpump-if-no-feasible
+      - SppSeqFpumpSpp: fpump-spp
+      - SppSeqFpumpSppGuide: fpump-spp-guide
+      - SppSeqSppFpumpStaged: spp-fpump-staged
+      - SppSeqSppFpumpUpfront: spp-fpump-upfront
+      - SppSeqSppFpumpShort: spp-fpump-short
+
+      SppSeqSppFpump to SppSeqFpumpSppGuide are the ordered sequences;
+      SppSeqSppFpumpStaged to SppSeqSppFpumpShort are the effort policies.
+  */
+  enum SppRootSequence {
+    SppSeqLegacy = 0,
+    SppSeqSppFpump,
+    SppSeqSppFpumpIfNoFeasible,
+    SppSeqFpumpSpp,
+    SppSeqFpumpSppGuide,
+    SppSeqSppFpumpStaged,
+    SppSeqSppFpumpUpfront,
+    SppSeqSppFpumpShort,
+    SppSeqEndMarker
+  };
+
+  /*! \brief Feasibility pump policy when SppGrasp applies (sppGraspFpump)
+
+      - SppFpumpAuto: auto
+      - SppFpumpOn: on
+      - SppFpumpAfter: after
+  */
+  enum SppFpumpPolicy {
+    SppFpumpAuto = 0,
+    SppFpumpOn,
+    SppFpumpAfter,
+    SppFpumpEndMarker
+  };
+
   /*! \brief Get bound propagation level */
   inline BoundPropLevel getBoundPropLevel() const
   {
@@ -1857,11 +1909,11 @@ public:
   }
   inline int getReoptPresolve() const
   {
-    return parameters_[CbcParam::REOPTPRESOLVE]->modeVal() - 1;
+    return parameters_[CbcParam::REOPTPRESOLVE]->modeVal() - ReoptPresolveOff;
   }
   inline void setReoptPresolve(int mode)
   {
-    parameters_[CbcParam::REOPTPRESOLVE]->setVal(mode + 1);
+    parameters_[CbcParam::REOPTPRESOLVE]->setVal(mode + ReoptPresolveOff);
   }
   inline int getReoptPertValue() const
   {

@@ -1828,8 +1828,7 @@ bool CbcSolver::preRootLPStrenghtening(OsiSolverInterface *solverIn,
 
   // ─── 2. Clique merging "before" ──────────────────────────────────────────
   // Strengthens set-packing/partitioning cliques using the conflict graph,
-  // then does a quick raw LP warm-start inside the function.  The full
-  // configured LP solve happens later, in applyLpMethod().
+  // The configured LP solve happens later, in applyLpMethod().
   if (clqstrMode_ == "before" || clqstrMode_ == "both") {
     double clqTime = CoinWallclockTime();
     int clqExtended = 0, clqDominated = 0;
@@ -1852,14 +1851,59 @@ bool CbcSolver::preRootLPStrenghtening(OsiSolverInterface *solverIn,
 
   // ─── 3. Coefficient tightening ("big-M strengthening") ───────────────────
   // Shrinks integer coefficients that exceed their row's slack, adjusting the
-  // right-hand side to compensate. Runs last so that it sees the tightest
+  // right-hand side to compensate. Runs after propagation so it sees tighter
   // bounds from step 1 -- the slack it caps coefficients at is derived from
   // them, so a tighter bound means a tighter cap. Preserves the
   // integer-feasible set exactly, which is why the conflict graph built in
   // step 2 stays valid and is deliberately not rebuilt.
   strengthenCoefficients(solver);
 
-  // ─── 4. Row reductions (MIP only) ────────────────────────────────────────
+  // ─── 4. LP-independent knapsack cover cuts (MIP only) ───────────────────
+  if (allowRowRemoval && parameters_[CbcParam::PREROOTKNAPSACKCUTS]->modeVal()) {
+    const double start = CoinWallclockTime();
+    CglKnapsackCover generator;
+    OsiCuts cuts;
+    const double elapsed = model_.getDblParam(CbcModel::CbcStartSeconds) ? model_.getCurrentSeconds() : 0.0;
+    const double remaining = std::max(0.0, model_.getMaximumSeconds() - elapsed);
+    const CglKnapsackCover::PreRootStats stats = generator.generatePreRootCuts(*solver, cuts, remaining);
+    const int numberCuts = cuts.sizeRowCuts();
+    if (numberCuts) {
+      std::vector< const CoinPackedVectorBase * > rows(numberCuts);
+      std::vector< double > lower(numberCuts), upper(numberCuts);
+      for (int i = 0; i < numberCuts; ++i) {
+        const OsiRowCut &cut = cuts.rowCut(i);
+        rows[i] = &cut.row();
+        lower[i] = cut.lb();
+        upper[i] = cut.ub();
+      }
+      solver->addRows(numberCuts, rows.data(), lower.data(), upper.data());
+    }
+    if (model_.messageHandler()->logLevel() >= 1)
+      printf("  Pre-root knapsack covers: %d cuts, %d covers, %d eligible of %d rows, "
+             "%d long rows skipped%s%s%s (%.6fs)\n",
+        stats.usefulCuts, stats.covers, stats.eligibleRows, stats.rowsScanned,
+        stats.longRows, stats.cutLimitReached ? ", cut limit reached" : "",
+        stats.rowLimitReached ? ", row limit reached" : "",
+        stats.timeLimitReached ? ", time limit reached" : "",
+        CoinWallclockTime() - start);
+    if (model_.messageHandler()->logLevel() >= 2) {
+      printf("PreRootCoverScreen no_cover=%d lifting_failed=%d invalid_cut=%d locally_redundant=%d duplicates=%d nonbinary=%d two_sided=%d\n",
+        stats.noCover, stats.liftingFailed, stats.invalidCut, stats.locallyRedundant,
+        stats.duplicates, stats.skippedNonbinary, stats.skippedTwoSided);
+      for (int i = 0; i < 5; ++i)
+        printf("PreRootCoverBucket bucket=%d eligible=%d covers=%d added=%d\n",
+          i, stats.buckets[i][0], stats.buckets[i][1], stats.buckets[i][2]);
+      for (size_t i = 0; i < stats.features.size(); ++i) {
+        const CglKnapsackCover::PreRootFeature &f = stats.features[i];
+        printf("PreRootCoverRow row=%d terms=%d complemented=%d objective_terms=%d cover_terms=%d cut_terms=%d capacity=%.17g min_weight=%.17g max_weight=%.17g weight_cv=%.17g excess_ratio=%.17g local_violation=%.17g outcome=%s\n",
+          f.row, f.terms, f.complemented, f.objectiveTerms, f.coverTerms, f.cutTerms,
+          f.capacity, f.minWeight, f.maxWeight, f.weightCv, f.excessRatio,
+          f.localViolation, f.outcome);
+      }
+    }
+  }
+
+  // ─── 5. Row reductions (MIP only) ────────────────────────────────────────
   // Removes all-fixed rows and collapses duplicate/parallel rows. Runs last so
   // that it sees the fixings from step 1 (which is what creates most all-fixed
   // rows) and the rewritten coefficients from step 3 (which can make two rows

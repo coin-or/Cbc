@@ -1068,7 +1068,7 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::ZEROHALFSPARSETHRESH]->setDefault(8000);
     parameters_[CbcParam::ZEROHALFROOTPERIOD]->setDefault(0);
     parameters_[CbcParam::COEFSTRENGTHENING]->setDefault("on");
-    parameters_[CbcParam::PREROOTKNAPSACKCUTS]->setDefault("on");
+    parameters_[CbcParam::PREROOTKNAPSACKCUTS]->setDefault("off");
     parameters_[CbcParam::CPX]->setDefault("off");
     parameters_[CbcParam::DOHEURISTIC]->setDefault("off");
     parameters_[CbcParam::ERRORSALLOWED]->setDefault("off");
@@ -4008,9 +4008,9 @@ void CbcParameters::addCbcSolverBoolParams()
     "preRootLPStr!enghtening",
     "Whether to run the pre-root-LP strengthening phase before -solve",
     "When on (the default), -solve/BAB runs bound propagation, clique "
-    "strengthening, coefficient strengthening, knapsack covers, and row "
-    "reductions, in that order, ahead of the root LP relaxation. Individual "
-    "steps can be disabled through their parameters. Turning this off "
+    "strengthening, coefficient strengthening, optional knapsack covers, and "
+    "row reductions, in that order, ahead of the root LP relaxation. Individual "
+    "steps can be controlled through their parameters. Turning this off "
     "skips the whole phase for -solve.");
 
   parameters_[CbcParam::COEFSTRENGTHENING]->setup(
@@ -4029,10 +4029,11 @@ void CbcParameters::addCbcSolverBoolParams()
   parameters_[CbcParam::PREROOTKNAPSACKCUTS]->setup(
     "preRootKnapsackCuts",
     "Generate lifted knapsack covers before the first root LP",
-    "On by default. Generate LP-independent lifted "
+    "Off by default. Generate LP-independent lifted "
     "covers from one-sided binary knapsack rows after coefficient "
     "strengthening. The cuts preserve the integer-feasible set and are "
-    "added before the initial MIP relaxation. Requires "
+    "added before the initial MIP relaxation. The deterministic work-limited "
+    "pass can run past the overall time limit once started. Requires "
     "-preRootLPStrenghtening on. LP-only actions do not add these cuts "
     "unless -rowReductions force is also set.");
 

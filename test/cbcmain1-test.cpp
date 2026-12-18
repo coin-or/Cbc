@@ -378,9 +378,9 @@ void testUnboundedLp()
 
 void testPreRootBatch()
 {
-  for (int testCase = 0; testCase < 4; ++testCase) {
+  for (int testCase = 0; testCase < 5; ++testCase) {
     const bool withCuts = testCase != 0;
-    const bool shouldAdd = withCuts && testCase != 3;
+    const bool shouldAdd = testCase == 2;
     RowAddCounts counts;
     CountingOsiClp si(counts);
     CoinPackedMatrix matrix(false, 0, 0);
@@ -406,10 +406,12 @@ void testPreRootBatch()
     solver.initialize();
     solver.parameters()[CbcParam::COEFSTRENGTHENING]->setVal("off");
     solver.parameters()[CbcParam::ROWREDUCTIONS]->setVal("off");
-    if (testCase == 2)
+    if (testCase == 2 || testCase == 4)
       solver.parameters()[CbcParam::PREROOTKNAPSACKCUTS]->setVal("on");
     else if (testCase == 3)
       solver.parameters()[CbcParam::PREROOTKNAPSACKCUTS]->setVal("off");
+    if (testCase == 4)
+      solver.model()->setMaximumSeconds(0.0);
     counts = RowAddCounts();
     check(solver.preRootLPStrenghtening(nullptr, true), "pre-root processing succeeds");
     check(counts.single == 0 && counts.batches == (shouldAdd ? 1 : 0)

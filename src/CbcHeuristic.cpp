@@ -434,10 +434,10 @@ CbcHeuristic::RunGuard::RunGuard(CbcHeuristic *heuristic)
 {
 }
 
-void CbcHeuristic::RunGuard::finish(bool success)
+bool CbcHeuristic::RunGuard::finish(bool success)
 {
   if (finished_ || !h_->model_)
-    return;
+    return false;
   finished_ = true;
   const double used = h_->model_->getCurrentSeconds() - start_;
   const int before = h_->control_.currentEveryK();
@@ -445,11 +445,13 @@ void CbcHeuristic::RunGuard::finish(bool success)
   const int after = h_->control_.currentEveryK();
   if (after != before) {
     // keep the legacy interval of the heuristics that still use it in step
-    h_->howOften_ = static_cast< int >(std::min(h_->howOften_ * (1.0 + h_->control_.decay), 1.0e6));
+    h_->howOften_ = h_->backedOffInterval(h_->howOften_);
     if (cbcHeurTraceEnabled())
       fprintf(stderr, "[HEUR-TRACE] %s back-off: K %d -> %d after %d runs (%d successes)\n",
         h_->heuristicName_.c_str(), before, after, h_->control_.runs, h_->control_.successes);
+    return true;
   }
+  return false;
 }
 
 CbcHeuristic::RunGuard::~RunGuard()

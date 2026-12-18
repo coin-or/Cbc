@@ -5,6 +5,7 @@
 #ifndef CbcHeuristic_H
 #define CbcHeuristic_H
 
+#include <algorithm>
 #include <string>
 #include <vector>
 #include "CoinPackedMatrix.hpp"
@@ -437,6 +438,11 @@ public:
   /// The policy and statistics deciding when this heuristic runs
   inline CbcHeuristicControl &control() { return control_; }
   inline const CbcHeuristicControl &control() const { return control_; }
+  /// A legacy node interval grown by one back-off step, (1 + decay), capped
+  inline int backedOffInterval(int interval) const
+  {
+    return static_cast< int >(std::min(interval * (1.0 + control_.decay), 1.0e6));
+  }
   inline void shareScheduleStateWith(CbcHeuristic &other)
   {
     control_.shareScheduleStateWith(other.control_);
@@ -456,12 +462,16 @@ public:
 
   /** Brackets one real execution of the heuristic. Time is always charged
       to control(); the run only counts (towards back-off, failures and
-      statistics) if finish() is called, so early exits do not count. */
+      statistics) if finish() is called, so early exits do not count.
+      finish() returns true if the run made the heuristic back off; it then
+      has grown CbcHeuristic::howOften_ by (1 + decay), and a heuristic
+      that keeps its own legacy interval grows that one with
+      backedOffInterval(). */
   class RunGuard {
   public:
     explicit RunGuard(CbcHeuristic *heuristic);
     ~RunGuard();
-    void finish(bool success);
+    bool finish(bool success);
 
   private:
     CbcHeuristic *h_;

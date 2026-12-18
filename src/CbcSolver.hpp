@@ -903,10 +903,14 @@ private:
       \param lpSolver    Current ClpSimplex (may be updated)
       \param time1       CPU time reference (updated on success)
       \param totalTime   Accumulated time (updated on success)
+      \param implicitImport The file name came first on the command line,
+                          without -import: if the file can't be opened, say
+                          so when the name is a command
+      \return true if a model was read
   */
-  void importModel(std::deque< std::string > &inputQueue,
+  bool importModel(std::deque< std::string > &inputQueue,
     OsiClpSolverInterface *clpSolver, ClpSimplex *lpSolver,
-    double &time1, double &totalTime);
+    double &time1, double &totalTime, bool implicitImport = false);
 
   /** Handle the WRITESOL/PRINTSOL/WRITEGMPLSOL/WRITENEXTSOL action.
       Called from run() when a solution-writing command is encountered.

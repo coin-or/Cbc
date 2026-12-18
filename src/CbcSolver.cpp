@@ -883,6 +883,59 @@ static bool loadOptionFileIntoQueue(const std::string &fileName,
   return true;
 }
 
+// If word is the name of a parameter or an action (Cbc's list first, then
+// Clp's), the error for giving it without '-'; otherwise "".
+static std::string keywordWithoutDash(const std::string &word,
+  CbcParameters &parameters)
+{
+  int matchNdx, shortCount;
+  const CoinParam *named = NULL;
+  if (CoinParamUtils::matchParam(parameters.paramVec(), word, matchNdx,
+        shortCount)
+    == 1)
+    named = parameters.paramVec()[matchNdx];
+  else if (CoinParamUtils::matchParam(parameters.clpParamVec(), word,
+             matchNdx, shortCount)
+    == 1)
+    named = parameters.clpParamVec()[matchNdx];
+  if (!named)
+    return "";
+  const bool isAction = named->type() == CoinParam::paramAct;
+  const char *kind = isAction ? "action" : "parameter";
+  std::ostringstream buffer;
+  buffer << "Error: the keyword '" << word << "' is "
+         << (isAction ? "an " : "a ") << kind << " name, but " << kind
+         << " names must be preceded by '-'";
+  return buffer.str();
+}
+
+// A word without '-' on the command line that no parameter read as its value
+// and that isn't the file name in first place. Say why it can't be used: it is
+// a parameter or action name without its '-', or it follows actionBefore, an
+// action that takes no argument, or it matches nothing.
+static void reportStrayWord(const std::string &word,
+  const CoinParam *actionBefore, CbcParameters &parameters)
+{
+  std::string error = keywordWithoutDash(word, parameters);
+  if (error.empty()) {
+    std::ostringstream buffer;
+    if (actionBefore)
+      buffer << "Error: the keyword '" << actionBefore->name() << "' is an "
+             << "action that takes no argument ('" << word << "' is given)";
+    else
+      buffer << "Error: unmatched keyword or parameter value '" << word
+             << "'";
+    std::string fileName = word;
+    CoinParamUtils::processFile(fileName,
+      parameters[CbcParam::DIRECTORY]->dirName());
+    if (fileCoinReadable(fileName))
+      buffer << ". To read the file " << word << ", put it first or use "
+             << "-import " << word;
+    error = buffer.str();
+  }
+  std::cout << error << std::endl;
+}
+
 // Print --help output: usage examples and parameters grouped by topic.
 static void printHelp(CbcParameters &cbcParams, ClpParameters &clpParams)
 {
@@ -3710,9 +3763,9 @@ bool CbcSolver::hasSolution() const
 // (via readMps/readLp/GLPK MathProg, as appropriate), resets branching
 // input (priorities/pseudocosts/SOS/etc.) unless a user function already
 // supplied it, and updates row/column names and time1/totalTime on success.
-void CbcSolver::importModel(std::deque< std::string > &inputQueue,
+bool CbcSolver::importModel(std::deque< std::string > &inputQueue,
   OsiClpSolverInterface *clpSolver, ClpSimplex *lpSolver,
-  double &time1, double &totalTime)
+  double &time1, double &totalTime, bool implicitImport)
 {
   CbcParameters &parameters = parameters_;
   ClpParameters &clpParameters = parameters.clpParameters();
@@ -3722,6 +3775,7 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
 
   CbcParam *cbcParam = parameters[CbcParam::IMPORT];
   cbcParam->readValue(inputQueue, fileName, &message);
+  const std::string typedName = fileName;
   bool canOpen = false;
   CoinParamUtils::processFile(fileName,
     parameters[CbcParam::DIRECTORY]->dirName());
@@ -3774,14 +3828,22 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
           buffer.str("");
           buffer << "Unable to open file " << gmplData.c_str();
           printGeneralMessage(model_, buffer.str());
-          return;
+          return false;
         }
       }
     } else {
       buffer.str("");
       buffer << "Unable to open file " << fileName.c_str();
+      // A word without '-' first on the command line is taken as a file
+      // name. If it is really a parameter or an action, say so.
+      if (implicitImport && !typedName.empty()) {
+        const std::string error = keywordWithoutDash(typedName, parameters);
+        if (!error.empty())
+          buffer << std::endl
+                 << error;
+      }
       printGeneralMessage(model_, buffer.str());
-      return;
+      return false;
     }
   }
   int status;
@@ -3976,6 +4038,7 @@ void CbcSolver::importModel(std::deque< std::string > &inputQueue,
       x, status);
     fflush(fpErr);
   }
+  return goodModel_;
 }
 
 // ###########################################################################
@@ -11910,6 +11973,8 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
   std::ostringstream buffer;
   std::string field, message, fileName;
   FILE *fp;
+  // 1 after an error on the command line (see commandLineError)
+  int runStatus = 0;
 #ifdef DEBUG_CBC_PYTHON
   // Probably being stupid but finding it difficult to debug from python
   static int startedPython = 0;
@@ -12557,16 +12622,68 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       }
     }
 
+    // The last command, and the size of inputQueue when it started (to see
+    // whether it read a value)
+    CoinParam *lastCommand = NULL;
+    size_t queueSizeAtLastCommand = 0;
+    // On the command line, a word without '-' is a file name (-import name)
+    // only if it comes first: the next word is the first, the last command
+    // was such a file name
+    bool firstWord = true;
+    bool lastWasImplicitImport = false;
+    // AMPL options, a .par file and CBC_ENVIRONMENT follow the rules of the
+    // prompt, as in 2.10: commands don't need '-'
+    bool dashOptional = (info != NULL);
+    // An error on the command line (or in an option file) stops the run, as
+    // what would run is probably not what was asked for
+    bool commandLineError = false;
     while (1) {
       // A solve that stopped before postprocessing leaves the rows changed by
       // its pre-root steps: put the user's rows back before the next command.
       if (userRowsSolver_)
         restoreUserRows(getClpSolver(model_.solver()));
+      if (commandLineError) {
+        commandLineError = false;
+        if (!interactiveMode) {
+          // name the command whose value was refused: printGeneralMessage()
+          // says why only at log levels above 0
+          if (lastCommand)
+            std::cout << "Exiting because of the error in '" << lastCommand->name()
+                      << "'" << std::endl;
+          else
+            std::cout << "Exiting because of the error above" << std::endl;
+          runStatus = 1;
+          if (statusUserFunction_[0]) {
+            writeAmpl(info);
+            freeArrays2(info);
+            freeArgs(info);
+          }
+          break;
+        }
+      }
+      // Whether the last command read a value. A word after an action that
+      // read none ('-stat=1' is read as '-stat 1') is the next command; if it
+      // isn't one, the messages say why it was read. (An empty queue means the
+      // next word comes from a new line of input, so it isn't the action's
+      // value.)
+      const bool previousTookValue = lastCommand
+        && inputQueue.size() < queueSizeAtLastCommand;
+      CoinParam *actionBefore = (lastCommand
+                                  && lastCommand->type() == CoinParam::paramAct
+                                  && !inputQueue.empty() && !previousTookValue)
+        ? lastCommand
+        : NULL;
+      lastCommand = NULL;
+      const bool afterImplicitImport = lastWasImplicitImport;
+      lastWasImplicitImport = false;
       // Reset time
       time1 = CoinCpuTime();
       time1Elapsed = CoinGetTimeOfDay();
 
       field = CoinParamUtils::getNextField(inputQueue, interactiveMode, prompt);
+      const bool isFirstWord = firstWord;
+      firstWord = false;
+      bool typedWithDash = false;
 
       // exit if null or similar
       if (!field.length()) {
@@ -12594,10 +12711,30 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             inputQueue.pop_front();
           field = CoinParamUtils::getNextField(inputQueue, interactiveMode, prompt);
         } else if (field[0] != '-') {
-          // special dispensation - taken as -import name, put name back on queue
-          inputQueue.push_front(field);
-          field = "import";
+          int matchNdx, shortCount;
+          if (dashOptional) {
+            // a command: look it up below
+          } else if (isFirstWord) {
+            // special dispensation - a file name first is taken as -import
+            // name, put name back on queue
+            inputQueue.push_front(field);
+            field = "import";
+            lastWasImplicitImport = true;
+          } else if (afterImplicitImport && goodModel
+            && CoinParamUtils::matchParam(parameters.paramVec(), field,
+                 matchNdx, shortCount) == 1
+            && matchNdx == CbcParam::BAB) {
+            // 'cbc model.mps solve', as in 2.10: the one command still
+            // allowed without '-'
+            field = "solve";
+          } else {
+            // no parameter took the word as its value
+            reportStrayWord(field, actionBefore, parameters);
+            commandLineError = true;
+            continue;
+          }
         } else {
+          typedWithDash = true;
           if (field != "--") {
             // take off leading '-' (or '--' for GNU-style long options)
             field = field.substr(1);
@@ -12617,45 +12754,74 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
               }
             }
           } else {
-            // special dispensation - taken as -import --
+            // special dispensation - '--' is '-import stdin': read the model
+            // from standard input
+            inputQueue.push_front("stdin");
             field = "import";
           }
         }
       }
 
       // find out if valid command
+      // A name that one list matches fully and the other only as a short
+      // prefix ('max': Cbc's maximize, Clp's maxFactor and maxIterations)
+      // belongs to the first list, so don't look it up in the other one,
+      // which would print "Multiple matches".
+      bool lookInClp = true, lookInCbc = true;
+      if (field.find('?') == std::string::npos) {
+        int matchNdx, shortCount;
+        int fullClp = CoinParamUtils::matchParam(clpParameters.paramVec(),
+          field, matchNdx, shortCount);
+        int fullCbc = CoinParamUtils::matchParam(parameters.paramVec(),
+          field, matchNdx, shortCount);
+        lookInClp = !(fullCbc == 1 && !fullClp);
+        lookInCbc = !(fullClp == 1 && !fullCbc);
+      }
       // ? would it be better to do Cbc first ?
       int numberClpMatches(0), numberClpShortMatches(0), numberClpQuery(999);
-      int clpParamCode = CoinParamUtils::lookupParam(field,
-        clpParameters.paramVec(),
-        &numberClpMatches,
-        &numberClpShortMatches,
-        &numberClpQuery);
+      int clpParamCode = -3; // lookupParam()'s "no match"
+      if (lookInClp)
+        clpParamCode = CoinParamUtils::lookupParam(field,
+          clpParameters.paramVec(),
+          &numberClpMatches,
+          &numberClpShortMatches,
+          &numberClpQuery);
+      else
+        numberClpQuery = 0;
 
       int numberCbcMatches(0), numberCbcShortMatches(0), numberCbcQuery(0);
       if (numberClpQuery > 0)
         numberCbcQuery = 999; // so won't complain if no matches
-      int cbcParamCode = CoinParamUtils::lookupParam(field,
-        parameters.paramVec(),
-        &numberCbcMatches,
-        &numberCbcShortMatches,
-        &numberCbcQuery);
+      int cbcParamCode = -3;
+      if (lookInCbc)
+        cbcParamCode = CoinParamUtils::lookupParam(field,
+          parameters.paramVec(),
+          &numberCbcMatches,
+          &numberCbcShortMatches,
+          &numberCbcQuery);
 
       int numberMatches(numberClpMatches + numberCbcMatches);
       int numberShortMatches(numberClpShortMatches + numberCbcShortMatches);
       int numberQuery(numberClpQuery + numberCbcQuery);
 
       if (numberQuery > 0 || (numberShortMatches > 0 && !numberMatches)) {
+        // a name too short to say which parameter it is
+        if (!numberQuery)
+          commandLineError = true;
         continue;
       }
       if (!numberMatches) {
+        std::string why;
+        if (actionBefore && !typedWithDash)
+          why = " ('" + actionBefore->name()
+            + "' is an action that takes no argument)";
         if (!interactiveMode) {
-          std::cout << "Unrecognized parameter - " << field
-                    << ", exiting..."
+          std::cout << "Unrecognized parameter - " << field << why
                     << std::endl;
-          cbcParamCode = CbcParam::EXIT;
+          commandLineError = true;
+          continue;
         } else {
-          std::cout << "Unrecognized parameter - " << field
+          std::cout << "Unrecognized parameter - " << field << why
                     << " - enter valid command or end to exit"
                     << std::endl;
           continue;
@@ -12696,6 +12862,10 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       // found
       int status;
       numberGoodCommands++;
+      lastCommand = cbcParamCode >= 0
+        ? static_cast< CoinParam * >(cbcParam)
+        : static_cast< CoinParam * >(clpParam);
+      queueSizeAtLastCommand = inputQueue.size();
       if (cbcParamCode == CbcParam::BAB && goodModel) {
 #if CBC_USE_INITIAL_TIME == 1
         if (model_.useElapsedTime())
@@ -12749,10 +12919,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       if (cbcParam->type() == CoinParam::paramDbl) {
         if ((status = cbcParam->readValue(inputQueue, dValue, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         if (cbcParam->setVal(dValue, &message)) {
           printGeneralWarning(model_, message);
+          commandLineError = true;
           continue;
         } else {
           cbcParam->markCoverageTuningOverride();
@@ -12857,11 +13030,14 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       } else if (clpParam->type() == CoinParam::paramDbl) {
         if ((status = clpParam->readValue(inputQueue, dValue, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         // We have a Clp parameter
         if (clpParam->setVal(dValue, &message)) {
           printGeneralMessage(model_, message);
+          commandLineError = true;
           continue;
         }
         clpParamsSetByUser_.push_back(clpParamCode);
@@ -12871,6 +13047,8 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       } else if (cbcParam->type() == CoinParam::paramInt) {
         if ((status = cbcParam->readValue(inputQueue, iValue, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         if (cbcParamCode == CbcParam::LPLOGLEVEL) {
@@ -12878,6 +13056,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           clpParameters[ClpParam::LOGLEVEL]->setVal(iValue, &message);
           if (cbcParam->setVal(iValue, &message)) {
             printGeneralWarning(model_, message);
+            commandLineError = true;
             continue;
           }
           if (!message.empty())
@@ -12885,6 +13064,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         } else {
           if (cbcParam->setVal(iValue, &message)) {
             printGeneralWarning(model_, message);
+            commandLineError = true;
             continue;
           }
           cbcParam->markCoverageTuningOverride();
@@ -13068,10 +13248,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       } else if (clpParam->type() == CoinParam::paramInt) {
         if ((status = clpParam->readValue(inputQueue, iValue, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         if (clpParam->setVal(iValue, &message)) {
           printGeneralWarning(model_, message);
+          commandLineError = true;
           continue;
         } else {
           if (!message.empty())
@@ -13115,10 +13298,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       } else if (cbcParam->type() == CoinParam::paramKwd) {
         if ((status = cbcParam->readValue(inputQueue, field, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         if (cbcParam->setVal(field, &message)) {
           printGeneralWarning(model_, message);
+          commandLineError = true;
           continue;
         }
         if (!message.empty())
@@ -13316,10 +13502,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       } else if (clpParam->type() == CoinParam::paramKwd) {
         if ((status = clpParam->readValue(inputQueue, field, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         if (clpParam->setVal(field, &message)) {
           printGeneralMessage(model_, message);
+          commandLineError = true;
           continue;
         }
         int mode = clpParam->kwdToMode(field);
@@ -13458,19 +13647,25 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
       } else if (cbcParam->type() == CoinParam::paramDir) {
         if ((status = cbcParam->readValue(inputQueue, field, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         if (cbcParam->setVal(field, &message)) {
           printGeneralMessage(model_, message);
+          commandLineError = true;
           continue;
         }
       } else if (cbcParam->type() == CoinParam::paramFile) {
         if ((status = cbcParam->readValue(inputQueue, field, &message))) {
           printGeneralMessage(model_, message);
+          if (status == 1)
+            commandLineError = true;
           continue;
         }
         if (cbcParam->setVal(field, &message)) {
           printGeneralMessage(model_, message);
+          commandLineError = true;
           continue;
         }
         // In 2.10, csvStatistics wrote the statistics itself ("cbc model.mps
@@ -13674,6 +13869,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           if ((status = clpParam->readValue(inputQueue, dValue, &message))) {
             std::cout << "Must enter value for " << clpParam->name()
                       << std::endl;
+            commandLineError = true;
             continue;
           }
           buffer.str("");
@@ -14245,7 +14441,20 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           }
         } break;
         case CbcParam::IMPORT: {
-          importModel(inputQueue, clpSolver, lpSolver, time1, totalTime);
+          // 'model.mps solve' is taken as '-solve' only after a model was
+          // read, so the implicit import has to have worked
+          // A model that can't be read stops the run (see commandLineError).
+          // Words in the queue after the last word was imported come from
+          // model.par ("cbc model.mps" reads it), which follows the rules of
+          // the prompt.
+          const bool fileNameLast = inputQueue.size() <= 1;
+          if (!importModel(inputQueue, clpSolver, lpSolver, time1, totalTime,
+                lastWasImplicitImport)) {
+            lastWasImplicitImport = false;
+            commandLineError = true;
+          } else if (fileNameLast && !inputQueue.empty()) {
+            dashOptional = true;
+          }
         } break;
         case CbcParam::EXPORT: {
           if (!goodModel) {
@@ -14956,10 +15165,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         case CbcParam::PRINTMASK:
           if ((status = cbcParam->readValue(inputQueue, field, &message))) {
             printGeneralMessage(model_, message);
+            if (status == 1)
+              commandLineError = true;
             continue;
           }
           if (cbcParam->setVal(field, &message)) {
             printGeneralMessage(model_, message);
+            commandLineError = true;
             continue;
           } else if (!message.empty()) {
             paramChanges_.push_back(message);
@@ -14968,10 +15180,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         case CbcParam::OUTPUTPRECISION:
           if ((status = cbcParam->readValue(inputQueue, field, &message))) {
             printGeneralMessage(model_, message);
+            if (status == 1)
+              commandLineError = true;
             continue;
           }
           if (cbcParam->setVal(field, &message)) {
             printGeneralMessage(model_, message);
+            commandLineError = true;
             continue;
           } else if (!message.empty()) {
             paramChanges_.push_back(message);
@@ -14980,10 +15195,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         case CbcParam::MAXMEMORY:
           if ((status = cbcParam->readValue(inputQueue, field, &message))) {
             printGeneralMessage(model_, message);
+            if (status == 1)
+              commandLineError = true;
             continue;
           }
           if (cbcParam->setVal(field, &message)) {
             printGeneralMessage(model_, message);
+            commandLineError = true;
             continue;
           } else if (!message.empty()) {
             paramChanges_.push_back(message);
@@ -14992,15 +15210,19 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         case CbcParam::CUTSWITCHOFF: {
           if ((status = cbcParam->readValue(inputQueue, field, &message))) {
             printGeneralMessage(model_, message);
+            if (status == 1)
+              commandLineError = true;
             continue;
           }
           CbcCutSwitchOff parsed;
           if (!parseCutSwitchOff(field, parsed, &message)) {
             printGeneralMessage(model_, message);
+            commandLineError = true;
             continue;
           }
           if (cbcParam->setVal(field, &message)) {
             printGeneralMessage(model_, message);
+            commandLineError = true;
             continue;
           } else if (!message.empty()) {
             paramChanges_.push_back(message);
@@ -15011,10 +15233,13 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         case CbcParam::SPPGRASPTUNINGPROFILE:
           if ((status = cbcParam->readValue(inputQueue, field, &message))) {
             printGeneralMessage(model_, message);
+            if (status == 1)
+              commandLineError = true;
             continue;
           }
           if (cbcParam->setVal(field, &message)) {
             printGeneralMessage(model_, message);
+            commandLineError = true;
             continue;
           } else if (!message.empty()) {
             paramChanges_.push_back(message);
@@ -15378,6 +15603,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             }
             std::istringstream inputStream(input);
             CoinParamUtils::readFromStream(inputQueue, inputStream);
+            dashOptional = true;
           }
 #else
           std::cout << "** Parameter not valid on Windows with Visual Studio"
@@ -15452,7 +15678,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
   // generalMessageHandler->message(CLP_GENERAL, generalMessages)
   //<< generalPrint
   //<< CoinMessageEol;
-  return 0;
+  return runStatus;
 }
 
 // ###########################################################################

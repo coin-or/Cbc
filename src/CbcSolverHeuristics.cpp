@@ -1274,12 +1274,12 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
   int useSppGrasp = parameters[CbcParam::SPPGRASP]->modeVal();
   const int sppRootSequence = parameters[CbcParam::SPPGRASPROOTSEQUENCE]->modeVal();
   const double sppTotalWork = 1.0e6 * parameters[CbcParam::SPPGRASPWORK]->dblVal();
-  const bool effortPolicyRequested = sppRootSequence >= 5 && sppRootSequence <= 7;
+  const bool effortPolicyRequested = sppRootSequence >= CbcParameters::SppSeqSppFpumpStaged && sppRootSequence <= CbcParameters::SppSeqSppFpumpShort;
   const bool effortPolicyConfigured = effortPolicyRequested && sppTotalWork > 0.0;
-  const bool stagedSppConfigured = sppRootSequence == 5 && effortPolicyConfigured;
-  const bool originalOnlySpp = (sppRootSequence == 6 || sppRootSequence == 7)
+  const bool stagedSppConfigured = sppRootSequence == CbcParameters::SppSeqSppFpumpStaged && effortPolicyConfigured;
+  const bool originalOnlySpp = (sppRootSequence == CbcParameters::SppSeqSppFpumpUpfront || sppRootSequence == CbcParameters::SppSeqSppFpumpShort)
     && effortPolicyConfigured;
-  const bool experimentalSppRootSequence = sppRootSequence != 0
+  const bool experimentalSppRootSequence = sppRootSequence != CbcParameters::SppSeqLegacy
     && (!effortPolicyRequested || effortPolicyConfigured);
   int kType = (type < 10) ? type : 1;
   assert(kType == 1 || kType == 2);
@@ -1316,9 +1316,9 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
       << CoinMessageEol;
   }
   model->setSppGraspPumpGuide(
-    sppRootSequence == 4 && sppApplicable && fpumpEnabled);
+    sppRootSequence == CbcParameters::SppSeqFpumpSppGuide && sppApplicable && fpumpEnabled);
   model->setSppGraspFpumpOnlyWithoutIncumbent(
-    sppRootSequence == 2 && sppApplicable && fpumpEnabled);
+    sppRootSequence == CbcParameters::SppSeqSppFpumpIfNoFeasible && sppApplicable && fpumpEnabled);
   if (sppOn && !sppApplicable && !sppGraspOriginal
     && generalMessageHandler->logLevel() > 1 && !noPrinting_) {
     generalMessageHandler->message(CBC_GENERAL, generalMessages)
@@ -1326,25 +1326,25 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
   }
   if (experimentalSppRootSequence && sppApplicable && kType == 1
     && generalMessageHandler->logLevel() > 1 && !noPrinting_) {
-    const char *sequenceName = sppRootSequence == 1
+    const char *sequenceName = sppRootSequence == CbcParameters::SppSeqSppFpump
       ? "SppGrasp then FPump"
-      : sppRootSequence == 2
+      : sppRootSequence == CbcParameters::SppSeqSppFpumpIfNoFeasible
       ? "SppGrasp then FPump only without an incumbent"
-      : sppRootSequence == 3
+      : sppRootSequence == CbcParameters::SppSeqFpumpSpp
       ? "FPump then SppGrasp seeded from the incumbent"
-      : sppRootSequence == 4
+      : sppRootSequence == CbcParameters::SppSeqFpumpSppGuide
       ? "FPump then SppGrasp with an optional less-fractional pump guide"
-      : sppRootSequence == 5
+      : sppRootSequence == CbcParameters::SppSeqSppFpumpStaged
       ? "staged SppGrasp with a post-cuts improvement pass"
-      : sppRootSequence == 6
+      : sppRootSequence == CbcParameters::SppSeqSppFpumpUpfront
       ? "upfront original-model SppGrasp pass with a total-work cap"
       : "short original-model SppGrasp pass with no root repeat";
-    const char *sequenceLabel = sppRootSequence >= 5
+    const char *sequenceLabel = sppRootSequence >= CbcParameters::SppSeqSppFpumpStaged
       ? "SppGrasp effort policy: "
       : "SppGrasp root sequence: ";
     generalMessageHandler->message(CBC_GENERAL, generalMessages)
       << sequenceLabel << sequenceName << CoinMessageEol;
-    if (sppRootSequence >= 1 && sppRootSequence <= 4 && fpumpEnabled
+    if (sppRootSequence >= CbcParameters::SppSeqSppFpump && sppRootSequence <= CbcParameters::SppSeqFpumpSppGuide && fpumpEnabled
       && parameters[CbcParam::PUMPROOTPLACES]->strVal().empty()) {
       generalMessageHandler->message(CBC_GENERAL, generalMessages)
         << "  Ordered sequence FPump root placements: LC (improvement "
@@ -1371,15 +1371,15 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     configureSppGraspCoverageTuning(heuristicSpp, parameters, "root");
     if (sppApplicability == 2)
       heuristicSpp.setArtificialSlacks(sppArtificial);
-    heuristicSpp.setOrder(sppRootSequence >= 3 ? -100 : -200);
+    heuristicSpp.setOrder(sppRootSequence >= CbcParameters::SppSeqFpumpSpp ? -100 : -200);
     heuristicSpp.setRootHooks(stagedSppConfigured ? "C" : "LC");
     model->addHeuristic(&heuristicSpp);
   }
   bool sppShouldDisableFpump = false;
-  if (!experimentalSppRootSequence && sppFpumpPolicy == 0)
+  if (!experimentalSppRootSequence && sppFpumpPolicy == CbcParameters::SppFpumpAuto)
     sppShouldDisableFpump = sppGraspOriginal == 1
       || (!sppGraspOriginal && sppApplicability == 1);
-  else if (!experimentalSppRootSequence && sppFpumpPolicy == 2)
+  else if (!experimentalSppRootSequence && sppFpumpPolicy == CbcParameters::SppFpumpAfter)
     sppShouldDisableFpump = sppGraspOriginalSolution;
   if (useSppGrasp && sppShouldDisableFpump
     && !parameters[CbcParam::FPUMP]->isUserSet() && useFpump != CbcParameters::CGOff) {
@@ -1619,8 +1619,8 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
       }
     }
     heuristic4.setHeuristicName("feasibility pump");
-    if (sppRootSequence > 0 && sppRootSequence < 5) {
-      heuristic4.setOrder(sppRootSequence >= 3 ? -200 : -100);
+    if (sppRootSequence > CbcParameters::SppSeqLegacy && sppRootSequence < CbcParameters::SppSeqSppFpumpStaged) {
+      heuristic4.setOrder(sppRootSequence >= CbcParameters::SppSeqFpumpSpp ? -200 : -100);
     }
     // pumpRootPlaces (see CbcParameters.cpp) is an intuitive letter-coded
     // replacement for pumpTune/moreTune's cryptic kOption digit. Ordered
@@ -1630,7 +1630,7 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     const std::string &pumpRootPlaces = parameters[CbcParam::PUMPROOTPLACES]->strVal();
     if (!pumpRootPlaces.empty())
       heuristic4.setRootPlacesOverride(pumpRootPlaces);
-    else if (sppRootSequence >= 1 && sppRootSequence <= 4)
+    else if (sppRootSequence >= CbcParameters::SppSeqSppFpump && sppRootSequence <= CbcParameters::SppSeqFpumpSppGuide)
       heuristic4.setRootPlacesOverride("LC");
     // #define ROLF
 #ifdef ROLF

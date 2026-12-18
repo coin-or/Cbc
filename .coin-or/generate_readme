@@ -63,7 +63,10 @@ It can be used in a wide variety of ways through various modeling systems, packa
    * [OpenSolver for Excel](http://opensolver.org)
    * [OpenSolver for Google Sheets](https://opensolver.org/opensolver-for-google-sheets/)
 
-Cbc is developed by John Forrest, now retired from IBM Research, and others.
+Cbc is developed by John Forrest, now retired from IBM Research, and others,
+among them Lou Hafer, Joao P. Goncalves (diving heuristics), Haroldo Gambini
+Santos (MIP starts, conflict graphs) and Samuel S. Brito (conflict graphs); see
+the [list of contributors](https://github.com/coin-or/Cbc/graphs/contributors).
 The project is currently managed by John Forrest, [Ted
 Ralphs](http://github.com/tkralphs), [Stefan
 Vigerske](https://github.com/svigerske), [Haroldo Gambini

@@ -805,6 +805,7 @@ void CbcParameters::addCbcParams()
   parameters_[CbcParam::SINGLETONBOUNDS]->setTopic("MIP Preprocessing \u2014 Bound Propagation");
   parameters_[CbcParam::PREROOTLPSTRENGTHENING]->setTopic("MIP Preprocessing \u2014 Bound Propagation");
   parameters_[CbcParam::COEFSTRENGTHENING]->setTopic("MIP Preprocessing");
+  parameters_[CbcParam::PREROOTKNAPSACKCUTS]->setTopic("MIP Preprocessing");
   parameters_[CbcParam::ROWREDUCTIONS]->setTopic("MIP Preprocessing");
   parameters_[CbcParam::PREPROCNAMES]->setTopic("MIP Preprocessing");
   parameters_[CbcParam::PREPROCTIMES]->setTopic("MIP Preprocessing");
@@ -1067,6 +1068,7 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::ZEROHALFSPARSETHRESH]->setDefault(8000);
     parameters_[CbcParam::ZEROHALFROOTPERIOD]->setDefault(0);
     parameters_[CbcParam::COEFSTRENGTHENING]->setDefault("on");
+    parameters_[CbcParam::PREROOTKNAPSACKCUTS]->setDefault("off");
     parameters_[CbcParam::CPX]->setDefault("off");
     parameters_[CbcParam::DOHEURISTIC]->setDefault("off");
     parameters_[CbcParam::ERRORSALLOWED]->setDefault("off");
@@ -4005,25 +4007,35 @@ void CbcParameters::addCbcSolverBoolParams()
   parameters_[CbcParam::PREROOTLPSTRENGTHENING]->setup(
     "preRootLPStr!enghtening",
     "Whether to run the pre-root-LP strengthening phase before -solve",
-    "When on (the default), the first step of -solve/BAB runs bound "
-    "propagation and, if configured, clique strengthening \"before\" "
-    "on the model, ahead of the root LP relaxation solve. Turning "
-    "this off skips the whole phase in one shot -- the individual "
-    "sub-steps can still be controlled independently via "
-    "-boundPropLevel/-singletonBounds and -clqStrengthening.");
+    "When on (the default), -solve/BAB runs bound propagation, clique "
+    "strengthening, coefficient strengthening, optional knapsack covers, and "
+    "row reductions, in that order, ahead of the root LP relaxation. Individual "
+    "steps can be controlled through their parameters. Turning this off "
+    "skips the whole phase for -solve.");
 
   parameters_[CbcParam::COEFSTRENGTHENING]->setup(
     "coefStr!engthening",
     "Whether to tighten oversized integer coefficients before the root LP",
-    "When on (the default), the last step of the pre-root-LP strengthening "
+    "When on (the default), the pre-root-LP strengthening "
     "phase shrinks integer coefficients that are larger than their row's "
     "slack, adjusting the right-hand side to compensate. This is the "
     "classic \"big-M\" strengthening: the LP relaxation gets tighter while "
     "the integer-feasible set is unchanged. It needs no LP information and "
     "removes no variable, so it runs before the first relaxation is solved "
     "and leaves the model callbacks see intact. Requires "
-    "-preRootLPStrenghtening to be on (or one of the LP-only commands, "
-    "which run the phase unconditionally).");
+    "-preRootLPStrenghtening to be on for -solve. LP-only commands run "
+    "this phase only when -rowReductions force is set.");
+
+  parameters_[CbcParam::PREROOTKNAPSACKCUTS]->setup(
+    "preRootKnapsackCuts",
+    "Generate lifted knapsack covers before the first root LP",
+    "Off by default. Generate LP-independent lifted "
+    "covers from one-sided binary knapsack rows after coefficient "
+    "strengthening. The cuts preserve the integer-feasible set and are "
+    "added before the initial MIP relaxation. The deterministic work-limited "
+    "pass can run past the overall time limit once started. Requires "
+    "-preRootLPStrenghtening on. LP-only actions do not add these cuts "
+    "unless -rowReductions force is also set.");
 
   parameters_[CbcParam::ROWREDUCTIONS]->setup(
     "rowRed!uctions",
@@ -4035,8 +4047,8 @@ void CbcParameters::addCbcSolverBoolParams()
     "Candidates are found with a scale-invariant row hash, so the cost is "
     "one pass over the nonzeros plus one sort of the rows, and every "
     "candidate pair is verified coefficient by coefficient before anything "
-    "is deleted. The smaller model is then seen by the root LP, the "
-    "conflict graph and every cut round. "
+    "is deleted. The smaller model is then seen by the root LP and "
+    "subsequent cut rounds. "
     "Unlike the phase's other steps this one applies to MIPs only: it "
     "deletes rows, a deleted row has no dual value, and there is no "
     "postsolve at this point to recover one. Cbc reports no duals for a "

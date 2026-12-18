@@ -13328,9 +13328,9 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         // TODO: this should be part of the push method
         switch (cbcParamCode) {
         case CbcParam::DIRECTION:
-          if (mode == 0)
+          if (mode == CbcParameters::OptDirMinimize)
             lpSolver->setOptimizationDirection(1);
-          else if (mode == 1)
+          else if (mode == CbcParameters::OptDirMaximize)
             lpSolver->setOptimizationDirection(-1);
           else
             lpSolver->setOptimizationDirection(0);

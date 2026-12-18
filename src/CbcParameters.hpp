@@ -519,23 +519,24 @@ public:
     COEndMarker
   };
 
-  /*! \brief Codes to specify the assignment of branching priorities
+  /*! \brief Keyword values of the heuristic parameters
 
-      - HeurOff:
-      - HeurOn:
-      - HeurBoth,
-      - HeurBefore,
-      - HuerOften,
-      - HeurTen,
-      - HeurOneHundred,
-      - HeurTwoHundred,
-      - HeurThreeHundred,
-      - HeurOneThousand,
-      - HeurTenThousand,
-      - HeurDj,
-      - HeurDjBefore,
-      - HeurUseSolution,
-      - HeurInTree,
+      The keywords that all heuristics share, off, on, both and before, have
+      the values 0 to 3 (the parameter setup gives them CGOff, CGOn, CGRoot
+      and CGIfMove). The values from HeurOften on belong to the keywords of
+      single heuristics:
+
+      - HeurOften: DINS and RINS 'often' (as 'on', but called more often)
+      - HeurOnQuick, HeurBothQuick, HeurBeforeQuick: combineSolutions
+        'onquick', 'bothquick', 'beforequick' (as 'on', 'both', 'before',
+        with the quick search)
+      - HeurTen, HeurOneHundred, HeurThreeHundred: proximitySearch '10',
+        '100', '300' (number of nodes)
+      - HeurTwoHundred, HeurOneThousand, HeurTenThousand: Rens '200',
+        '1000', '10000' (number of nodes)
+      - HeurDj, HeurDjBefore, HeurUseSolution: Rens 'dj', 'djbefore',
+        'usesolution'
+      - HeurInTree: Vnd 'intree'
     */
 
   enum HeurMode {
@@ -545,7 +546,7 @@ public:
     HeurBoth,
     HeurBefore,
     HeurOften,
-    HeurOneQuick,
+    HeurOnQuick,
     HeurBothQuick,
     HeurBeforeQuick,
     HeurTen,

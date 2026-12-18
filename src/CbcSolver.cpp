@@ -6467,7 +6467,21 @@ int CbcSolver::solveInitialLp(
   // infeasibility, if any, already handled) by babPreRootLPStrenghtening()
   // before babSetupAndRootLp()/solveInitialLp() are even reached. So
   // applyLpMethod() can no longer report infeasibility here.
+#ifndef CBC_OTHER_SOLVER
+  // With -log 0 or -lpLog 0 no progress handler is installed above, and Clp
+  // would print the root LP through its own handler at its own log level
+  // (#533). Keep it quiet for this solve and restore the level afterwards.
+  int savedClpLogLevel = -1;
+  if (si && !lpMsgHandler && (cbcLogLevel < 1 || logLevel < 1)) {
+    savedClpLogLevel = si->getModelPtr()->logLevel();
+    si->getModelPtr()->setLogLevel(0);
+  }
+#endif
   applyLpMethod(nullptr, -1, true);
+#ifndef CBC_OTHER_SOLVER
+  if (savedClpLogLevel >= 0)
+    si->getModelPtr()->setLogLevel(savedClpLogLevel);
+#endif
 #endif
   // NOTE: clique strengthening "before" and the actual LP solve are already
   // performed inside applyLpMethod() (steps 2 and 5) above — this used to be

@@ -295,7 +295,10 @@ int CbcHeuristicVND::solution(double &solutionValue,
         //printf("\n");
       }
       numberTries_++;
-      runGuard.finish(numberSuccesses_ > successesBefore);
+      // The class has its own howOften_, which hides CbcHeuristic::howOften_ that
+      // finish() grows, so grow this one here (the legacy schedule reads it)
+      if (runGuard.finish(numberSuccesses_ > successesBefore))
+        howOften_ = backedOffInterval(howOften_);
     }
 
     delete newSolver;

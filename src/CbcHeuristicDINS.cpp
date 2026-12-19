@@ -401,7 +401,10 @@ int CbcHeuristicDINS::solution(double &solutionValue,
       delete newSolver;
     }
     numberTries_++;
-    runGuard.finish(finalReturnCode == 1);
+    // The class has its own howOften_, which hides CbcHeuristic::howOften_ that
+    // finish() grows, so grow this one here (the legacy schedule reads it)
+    if (runGuard.finish(finalReturnCode == 1))
+      howOften_ = backedOffInterval(howOften_);
   }
   return finalReturnCode;
 }

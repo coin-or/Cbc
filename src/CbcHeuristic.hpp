@@ -438,10 +438,14 @@ public:
   /// The policy and statistics deciding when this heuristic runs
   inline CbcHeuristicControl &control() { return control_; }
   inline const CbcHeuristicControl &control() const { return control_; }
-  /// A legacy node interval grown by one back-off step, (1 + decay), capped
+  /** A legacy node interval grown by one back-off step, (1 + decayFactor_),
+      capped. decayFactor_ is the heuristic's own decay. setDecayFactor()
+      sets control().decay to the same value, but the DINS, RINS and VND
+      constructors assign decayFactor_ (0.5) directly and leave
+      control().decay at 0. */
   inline int backedOffInterval(int interval) const
   {
-    return static_cast< int >(std::min(interval * (1.0 + control_.decay), 1.0e6));
+    return static_cast< int >(std::min(interval * (1.0 + decayFactor_), 1.0e6));
   }
   inline void shareScheduleStateWith(CbcHeuristic &other)
   {
@@ -463,10 +467,12 @@ public:
   /** Brackets one real execution of the heuristic. Time is always charged
       to control(); the run only counts (towards back-off, failures and
       statistics) if finish() is called, so early exits do not count.
-      finish() returns true if the run made the heuristic back off; it then
-      has grown CbcHeuristic::howOften_ by (1 + decay), and a heuristic
-      that keeps its own legacy interval grows that one with
-      backedOffInterval(). */
+      finish() returns true if a back-off is due (see
+      CbcHeuristicControl::finishRun()), even when control().decay is 0 and
+      the control's interval stays the same. A heuristic that keeps its own
+      legacy interval then grows it with backedOffInterval(). When the
+      control's interval did grow, finish() has also grown
+      CbcHeuristic::howOften_ the same way. */
   class RunGuard {
   public:
     explicit RunGuard(CbcHeuristic *heuristic);

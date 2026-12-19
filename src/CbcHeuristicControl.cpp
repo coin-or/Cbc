@@ -200,7 +200,7 @@ bool CbcHeuristicControl::scheduled(int nodeCount, int depth, int incumbentCount
   return run;
 }
 
-void CbcHeuristicControl::finishRun(bool success, double runSeconds, int nodeCount, int solutionCount)
+bool CbcHeuristicControl::finishRun(bool success, double runSeconds, int nodeCount, int solutionCount)
 {
   seconds += runSeconds;
   ++runs;
@@ -223,8 +223,9 @@ void CbcHeuristicControl::finishRun(bool success, double runSeconds, int nodeCou
   ++scheduleState_->runs;
   if (success)
     ++scheduleState_->successes;
-  if (window > 0 && (scheduleState_->runs % window) == 0
-    && scheduleState_->successes < minSuccess * scheduleState_->runs) {
+  const bool due = window > 0 && (scheduleState_->runs % window) == 0
+    && scheduleState_->successes < minSuccess * scheduleState_->runs;
+  if (due) {
     // computed in double and clamped before truncating, so that long runs
     // cannot overflow the interval
     const int currentK = currentEveryK();
@@ -236,6 +237,7 @@ void CbcHeuristicControl::finishRun(bool success, double runSeconds, int nodeCou
       ++backoffs;
     }
   }
+  return due;
 }
 
 std::string CbcHeuristicControl::describe() const

@@ -441,7 +441,7 @@ bool CbcHeuristic::RunGuard::finish(bool success)
   finished_ = true;
   const double used = h_->model_->getCurrentSeconds() - start_;
   const int before = h_->control_.currentEveryK();
-  h_->control_.finishRun(success, used, h_->model_->getNodeCount(), h_->model_->getSolutionCount());
+  const bool due = h_->control_.finishRun(success, used, h_->model_->getNodeCount(), h_->model_->getSolutionCount());
   const int after = h_->control_.currentEveryK();
   if (after != before) {
     // keep the legacy interval of the heuristics that still use it in step
@@ -449,9 +449,8 @@ bool CbcHeuristic::RunGuard::finish(bool success)
     if (cbcHeurTraceEnabled())
       fprintf(stderr, "[HEUR-TRACE] %s back-off: K %d -> %d after %d runs (%d successes)\n",
         h_->heuristicName_.c_str(), before, after, h_->control_.runs, h_->control_.successes);
-    return true;
   }
-  return false;
+  return due;
 }
 
 CbcHeuristic::RunGuard::~RunGuard()

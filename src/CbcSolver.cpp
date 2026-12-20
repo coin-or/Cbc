@@ -1828,8 +1828,7 @@ bool CbcSolver::preRootLPStrenghtening(OsiSolverInterface *solverIn,
 
   // ─── 2. Clique merging "before" ──────────────────────────────────────────
   // Strengthens set-packing/partitioning cliques using the conflict graph,
-  // then does a quick raw LP warm-start inside the function.  The full
-  // configured LP solve happens later, in applyLpMethod().
+  // The configured LP solve happens later, in applyLpMethod().
   if (clqstrMode_ == "before" || clqstrMode_ == "both") {
     double clqTime = CoinWallclockTime();
     int clqExtended = 0, clqDominated = 0;
@@ -1852,14 +1851,43 @@ bool CbcSolver::preRootLPStrenghtening(OsiSolverInterface *solverIn,
 
   // ─── 3. Coefficient tightening ("big-M strengthening") ───────────────────
   // Shrinks integer coefficients that exceed their row's slack, adjusting the
-  // right-hand side to compensate. Runs last so that it sees the tightest
+  // right-hand side to compensate. Runs after propagation so it sees tighter
   // bounds from step 1 -- the slack it caps coefficients at is derived from
   // them, so a tighter bound means a tighter cap. Preserves the
   // integer-feasible set exactly, which is why the conflict graph built in
   // step 2 stays valid and is deliberately not rebuilt.
   strengthenCoefficients(solver);
 
-  // ─── 4. Row reductions (MIP only) ────────────────────────────────────────
+  // ─── 4. LP-independent knapsack cover cuts (MIP only) ───────────────────
+  if (allowRowRemoval && parameters_[CbcParam::PREROOTKNAPSACKCUTS]->modeVal()) {
+    const double elapsed = model_.getDblParam(CbcModel::CbcStartSeconds) ? model_.getCurrentSeconds() : 0.0;
+    if (elapsed < model_.getMaximumSeconds()) {
+      CglKnapsackCover generator;
+      OsiCuts cuts;
+      const bool complete = generator.generatePreRootCuts(*solver, cuts);
+      const int numberCuts = cuts.sizeRowCuts();
+      if (numberCuts) {
+        std::vector< const CoinPackedVectorBase * > rows(numberCuts);
+        std::vector< double > lower(numberCuts), upper(numberCuts);
+        for (int i = 0; i < numberCuts; ++i) {
+          const OsiRowCut &cut = cuts.rowCut(i);
+          rows[i] = &cut.row();
+          lower[i] = cut.lb();
+          upper[i] = cut.ub();
+        }
+        solver->addRows(numberCuts, rows.data(), lower.data(), upper.data());
+      }
+      std::ostringstream message;
+      message << "Pre-root knapsack covers: " << numberCuts << " cuts";
+      if (!complete)
+        message << " (work limit reached)";
+      printGeneralMessage(model_, message.str());
+    } else {
+      printGeneralMessage(model_, "Pre-root knapsack covers skipped: time limit reached");
+    }
+  }
+
+  // ─── 5. Row reductions (MIP only) ────────────────────────────────────────
   // Removes all-fixed rows and collapses duplicate/parallel rows. Runs last so
   // that it sees the fixings from step 1 (which is what creates most all-fixed
   // rows) and the rewritten coefficients from step 3 (which can make two rows

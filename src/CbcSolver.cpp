@@ -6992,14 +6992,14 @@ void CbcSolver::writeSolution(int cbcParamCode,
   }
 
   bool printingAllAsCsv = false;
-  if (printMode_ == 14) {
+  if (printMode_ == CbcParameters::PMAllCsv) {
     // when allcsv then set printMode_ to all and
     // change the output format to csv
-    printMode_ = 4;
+    printMode_ = CbcParameters::PMAll;
     printingAllAsCsv = true;
   }
 
-  if (printMode_ < 5) {
+  if (printMode_ < CbcParameters::PMCsv) {
     if (cbcParamCode == CbcParam::WRITENEXTSOL) {
       // save
       const double *nextBestSolution = model_.savedSolution(currentBestSolution_++);
@@ -7216,7 +7216,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
       delete[] newMasks[i];
     delete[] newMasks;
   }
-  if (printMode_ > 5 && printMode_ < 12) {
+  if (printMode_ > CbcParameters::PMCsv && printMode_ < CbcParameters::PMFixInt) {
     ClpSimplex *solver = clpSolver->getModelPtr();
     int numberColumns = numberPrintingColumns(clpSolver);
     // int numberColumns = solver->numberColumns();
@@ -7228,17 +7228,17 @@ void CbcSolver::writeSolution(int cbcParamCode,
     }
     switch (printMode_) {
       // bound ranging
-    case 6:
+    case CbcParameters::PMBoundRanging:
       fprintf(fp, "Bound ranging");
       break;
       // rhs ranging
-    case 7:
+    case CbcParameters::PMRhsRanging:
       fprintf(fp, "Rhs ranging");
       if (!lpSolver->status())
         number = numberRows;
       break;
       // objective ranging
-    case 8:
+    case CbcParameters::PMObjectiveRanging:
       fprintf(fp, "Objective ranging");
       break;
     }
@@ -7246,7 +7246,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
       fprintf(fp, ",name");
     fprintf(fp, ",increase,variable,decrease,variable\n");
     int *which = new int[number];
-    if (printMode_ != 7) {
+    if (printMode_ != CbcParameters::PMRhsRanging) {
       if (!doMask) {
         for (int i = 0; i < number; i++)
           which[i] = i;
@@ -7289,14 +7289,14 @@ void CbcSolver::writeSolution(int cbcParamCode,
     int *sequenceDecrease = new int[number];
     switch (printMode_) {
       // bound or rhs ranging
-    case 6:
-    case 7:
+    case CbcParameters::PMBoundRanging:
+    case CbcParameters::PMRhsRanging:
       solver->primalRanging(number, which, valueIncrease,
         sequenceIncrease, valueDecrease,
         sequenceDecrease);
       break;
       // objective ranging
-    case 8:
+    case CbcParameters::PMObjectiveRanging:
       solver->dualRanging(number, which, valueIncrease,
         sequenceIncrease, valueDecrease,
         sequenceDecrease);
@@ -7308,7 +7308,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
         (iWhich < numberColumns) ? iWhich
                                  : iWhich - numberColumns);
       if (lengthName_) {
-        const char *name = (printMode_ == 7)
+        const char *name = (printMode_ == CbcParameters::PMRhsRanging)
           ? rowNames_[iWhich - numberColumns].c_str()
           : columnNames_[iWhich].c_str();
         fprintf(fp, "%s,", name);
@@ -7375,9 +7375,9 @@ void CbcSolver::writeSolution(int cbcParamCode,
   sprintf(printIntFormat, " %s         %s\n",
     CLP_QUOTE(CLP_INTEGER_OUTPUT_FORMAT),
     parameters_[CbcParam::OUTPUTPRECISION]->strVal().c_str());
-  if (printMode_ > 2 && printMode_ < 5) {
+  if (printMode_ > CbcParameters::PMSpecial && printMode_ < CbcParameters::PMCsv) {
     for (iRow = 0; iRow < numberRows; iRow++) {
-      int type = printMode_ - 3;
+      int type = printMode_ - CbcParameters::PMRows;
 
       std::string valueHasTolerance;
       std::string rowName;
@@ -7437,8 +7437,8 @@ void CbcSolver::writeSolution(int cbcParamCode,
   const double *primalColumnSolution = clpSolver->getColSolution();
   const double *columnLower = clpSolver->getColLower();
   const double *columnUpper = clpSolver->getColUpper();
-  if (printMode_ != 2 && printMode_ < 12) {
-    if (printMode_ == 5) {
+  if (printMode_ != CbcParameters::PMSpecial && printMode_ < CbcParameters::PMFixInt) {
+    if (printMode_ == CbcParameters::PMCsv) {
       if (lengthName_)
         fprintf(fp, "name");
       else
@@ -7446,7 +7446,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
       fprintf(fp, ",solution\n");
     }
     for (iColumn = 0; iColumn < numberColumns; iColumn++) {
-      int type = (printMode_ > 3) ? 1 : 0;
+      int type = (printMode_ > CbcParameters::PMRows) ? 1 : 0;
 
       std::string valueHasTolerance;
       std::string colName;
@@ -7464,12 +7464,12 @@ void CbcSolver::writeSolution(int cbcParamCode,
         type = 3;
       }
       // see if integer
-      if ((!clpSolver->isInteger(iColumn) || fabs(primalColumnSolution[iColumn]) < 1.0e-8) && printMode_ == 1)
+      if ((!clpSolver->isInteger(iColumn) || fabs(primalColumnSolution[iColumn]) < 1.0e-8) && printMode_ == CbcParameters::PMInteger)
         type = 0;
       if (doMask && !maskMatches(maskStarts, masks, columnNames_[iColumn]))
         type = 0;
       if (type) {
-        if (printMode_ != 5) {
+        if (printMode_ != CbcParameters::PMCsv) {
           if (!printingAllAsCsv) {
             fprintf(fp, "%7d ", iColumn);
           }
@@ -7539,7 +7539,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
         saveLpSolver = NULL;
       }
     }
-  } else if (printMode_ == 2) {
+  } else if (printMode_ == CbcParameters::PMSpecial) {
     // special format suitable for OsiRowCutDebugger
     int n = 0;
     bool comma = false;
@@ -7588,7 +7588,7 @@ void CbcSolver::writeSolution(int cbcParamCode,
     // Make up a fake bounds section
     char outputValue[24];
     for (iColumn = 0; iColumn < numberColumns; iColumn++) {
-      if (printMode_ == 13 || model_.solver()->isInteger(iColumn)) {
+      if (printMode_ == CbcParameters::PMFixAll || model_.solver()->isInteger(iColumn)) {
         fprintf(fp, " FX BOUND001  ");
         const char *name = columnNames_[iColumn].c_str();
         size_t n = strlen(name);
@@ -9113,19 +9113,19 @@ void CbcSolver::babConfigureSearchModel(int cbcParamCode,
     for (iColumn = 0; iColumn < numberColumns; iColumn++) {
       if (babModel_->isInteger(iColumn)) {
         sort[n] = n;
-        if (useCosts == 1) {
+        if (useCosts == CbcParameters::BPCost) {
           dsort[n++] = -fabs(objective[iColumn]);
-        } else if (useCosts == 2) {
+        } else if (useCosts == CbcParameters::BPOrder) {
           dsort[n++] = iColumn;
-        } else if (useCosts == 3) {
+        } else if (useCosts == CbcParameters::BPBinaryFirst) {
           dsort[n++] = (upper[iColumn] - lower[iColumn]) == 1.0 ? 1 : 2;
-        } else if (useCosts == 4) {
+        } else if (useCosts == CbcParameters::BPBinaryLast) {
           dsort[n++] = (upper[iColumn] - lower[iColumn]) != 1.0 ? 1 : 2;
-        } else if (useCosts == 5) {
+        } else if (useCosts == CbcParameters::BPLength) {
           dsort[n++] = -columnLength[iColumn];
-        } else if (useCosts == 6) {
+        } else if (useCosts == CbcParameters::BPSingleton) {
           dsort[n++] = (columnLength[iColumn] == 1) ? -1.0 : 0.0;
-        } else if (useCosts == 7) {
+        } else if (useCosts == CbcParameters::BPNonzero) {
           dsort[n++] = (objective[iColumn]) ? -1.0 : 0.0;
         }
       }
@@ -9418,11 +9418,11 @@ void CbcSolver::babConfigureSearchModel(int cbcParamCode,
   currentBranchModel = babModel_;
   // OsiSolverInterface * strengthenedModel=NULL;
   if (cbcParamCode == CbcParam::BAB) {
-    if (strategyFlag == 1) {
+    if (strategyFlag == CbcParameters::StrategyDefault) {
       // try reduced model
       babModel_->setSpecialOptions(babModel_->specialOptions() | 512);
     }
-    if (experimentFlag >= 5 || strategyFlag == 2) {
+    if (experimentFlag >= 5 || strategyFlag == CbcParameters::StrategyAggressive) {
       // try reduced model at root
       babModel_->setSpecialOptions(babModel_->specialOptions() | 32768);
       if (experimentFlag >= 10000) {
@@ -10052,7 +10052,7 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
             };
             buffer.str("");
             buffer << "Setting " << numberSOS << " SOS priorities "
-                   << msg[sosPriorityOption - 1];
+                   << msg[sosPriorityOption - CbcParameters::SOSHigh];
             printGeneralMessage(model_, buffer.str());
           }
           for (iSOS = 0; iSOS < numberSOS; iSOS++) {
@@ -10066,14 +10066,14 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
             } else if (sosPriorityOption) {
               int priority = 10;
               switch (sosPriorityOption) {
-              case 2:
+              case CbcParameters::SOSLow:
                 priority = 100000;
                 break;
-              case 3:
+              case CbcParameters::SOSOrderHigh:
                 // really should check <990 sets
                 priority = 10 + iSOS;
                 break;
-              case 4:
+              case CbcParameters::SOSOrderLow:
                 priority = 100000 + iSOS;
                 break;
               }
@@ -10537,15 +10537,15 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
         int iColumn;
         for (iColumn = 0; iColumn < numberColumns; iColumn++) {
           sort[iColumn] = iColumn;
-          if (useCosts == 1)
+          if (useCosts == CbcParameters::BPCost)
             dsort[iColumn] = -fabs(objective[iColumn]);
-          else if (useCosts == 2)
+          else if (useCosts == CbcParameters::BPOrder)
             dsort[iColumn] = iColumn;
-          else if (useCosts == 3)
+          else if (useCosts == CbcParameters::BPBinaryFirst)
             dsort[iColumn] = upper[iColumn] - lower[iColumn];
-          else if (useCosts == 4)
+          else if (useCosts == CbcParameters::BPBinaryLast)
             dsort[iColumn] = -(upper[iColumn] - lower[iColumn]);
-          else if (useCosts == 5)
+          else if (useCosts == CbcParameters::BPLength)
             dsort[iColumn] = -columnLength[iColumn];
         }
         CoinSort_2(dsort, dsort + numberColumns, sort);
@@ -10824,7 +10824,7 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
     // depthMiniBab auto (carried as 1) and -1 depend on the problem size.
     // An explicit 1 is used as given.
     bool miniBabAuto = parameters[CbcParam::DEPTHMINIBAB]->isAuto();
-    if ((experimentFlag >= 1 || strategyFlag >= 1) && babModel_->fastNodeDepth() == (miniBabAuto ? 1 : -1)) {
+    if ((experimentFlag >= 1 || strategyFlag >= CbcParameters::StrategyDefault) && babModel_->fastNodeDepth() == (miniBabAuto ? 1 : -1)) {
       int iType = babModel_->fastNodeDepth();
       int iDepth = iType < 0 ? -12 : 5;
       int iSize = parameters[CbcParam::SIZEMINIBAB]->intVal();
@@ -11226,7 +11226,7 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
     if (parameters[CbcParam::CUTOFFCONSTRAINT]->modeVal()) {
       babModel_->setCutoffAsConstraint(true);
       int moreOptions = babModel_->moreSpecialOptions();
-      if (parameters[CbcParam::CUTOFFCONSTRAINT]->modeVal() == 4)
+      if (parameters[CbcParam::CUTOFFCONSTRAINT]->modeVal() == CbcParameters::COConflict)
         babModel_->setMoreSpecialOptions(moreOptions | 4194304);
     }
     int multipleRoot = parameters[CbcParam::MULTIPLEROOTS]->intVal();
@@ -11328,24 +11328,24 @@ int CbcSolver::babExecuteSearchAndPostprocess(int cbcParamCode,
     {
       if (parameters[CbcParam::ORBITAL]->modeVal()) {
         int k = parameters[CbcParam::ORBITAL]->modeVal();
-        if (k < 4) {
+        if (k < CbcParameters::OBSimple) {
           babModel_->setMoreSpecialOptions2(
             babModel_->moreSpecialOptions2() | (k * 128));
-        } else if (k == 4) {
+        } else if (k == CbcParameters::OBSimple) {
 #define MAX_NAUTY_PASS 2000
           nautyAdded = nautiedConstraints(*babModel_, MAX_NAUTY_PASS);
         } else {
-          assert(k >= 5 && k <= 9);
-          if (k == 5)
+          assert(k >= CbcParameters::OBOn && k <= CbcParameters::OBCutsLight);
+          if (k == CbcParameters::OBOn)
             babModel_->setMoreSpecialOptions2(
               babModel_->moreSpecialOptions2() | 128 | 256 | 131072);
-          else if (k == 6)
+          else if (k == CbcParameters::OBLightweight)
             babModel_->setMoreSpecialOptions2(
               babModel_->moreSpecialOptions2() | 128 | 256 | 262144);
-          else if (k == 7)
+          else if (k == CbcParameters::OBMorePrinting)
             babModel_->setMoreSpecialOptions2(
               babModel_->moreSpecialOptions2() | 128 | 256 | 131072 | 262144);
-          else if (k == 8)
+          else if (k == CbcParameters::OBCuts)
             babModel_->setMoreSpecialOptions2(
               babModel_->moreSpecialOptions2() | 131072 | 1073741824);
           else
@@ -11675,7 +11675,7 @@ int CbcSolver::configureHeuristics(CbcModel *model, int type)
     initialPumpTune_, sppGraspOriginal_, sppGraspOriginalSolution_);
   const double totalWork = 1.0e6 * parameters_[CbcParam::SPPGRASPWORK]->dblVal();
   if (model
-    && parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->modeVal() == 5
+    && parameters_[CbcParam::SPPGRASPROOTSEQUENCE]->modeVal() == CbcParameters::SppSeqSppFpumpStaged
     && model->sppGraspRootSequence()
     && totalWork > 0.0) {
     if (!model->sppGraspStagedWorkEnabled())
@@ -11706,7 +11706,7 @@ static bool cbcNativePreLp(CbcModel &model, CbcModel *babModel,
     if (!dynamic_cast< const CbcSimpleInteger * >(model.object(i)))
       return skip("noninteger branching objects");
   const int sequence = parameters[CbcParam::SPPGRASPROOTSEQUENCE]->modeVal();
-  if (sequence != 0)
+  if (sequence != CbcParameters::SppSeqLegacy)
     return skip("nonlegacy root sequence");
   OsiSolverInterface *solver = model.solver();
   if (!solver || solver->getObjSense() != 1.0
@@ -11856,17 +11856,17 @@ void CbcSolver::babRunSppGraspOriginal()
   sppGraspOriginalSolution_ = false;
   const int rootSequence = parameters[CbcParam::SPPGRASPROOTSEQUENCE]->modeVal();
   const double totalWork = 1.0e6 * parameters[CbcParam::SPPGRASPWORK]->dblVal();
-  const bool effortControlled = rootSequence >= 5 && rootSequence <= 7
+  const bool effortControlled = rootSequence >= CbcParameters::SppSeqSppFpumpStaged && rootSequence <= CbcParameters::SppSeqSppFpumpShort
     && parameters[CbcParam::SPPGRASP]->modeVal() != 0
     && totalWork > 0.0;
-  const bool stagedRequested = effortControlled && rootSequence == 5;
+  const bool stagedRequested = effortControlled && rootSequence == CbcParameters::SppSeqSppFpumpStaged;
   model_.setSppGraspStagedWork(effortControlled ? totalWork : 0.0, 0.0);
   if (!parameters[CbcParam::SPPGRASP]->modeVal() || !babModel_)
     return;
-  if (rootSequence != 0 && rootSequence < 5
+  if (rootSequence != CbcParameters::SppSeqLegacy && rootSequence < CbcParameters::SppSeqSppFpumpStaged
     && !parameters[CbcParam::SPPGRASPROOTKEEPORIGINAL]->modeVal()) {
     const int fpumpMode = parameters[CbcParam::FPUMP]->modeVal();
-    if (fpumpMode >= 1 && fpumpMode <= 2)
+    if (fpumpMode >= CbcParameters::CGOn && fpumpMode <= CbcParameters::CGRoot)
       return;
   }
   OsiSolverInterface *solver = model_.solver();
@@ -11896,9 +11896,9 @@ void CbcSolver::babRunSppGraspOriginal()
     heuristic.setArtificialSlacks(artificial);
   heuristic.setMaxTime(parameters[CbcParam::SPPGRASPTIME]->dblVal());
   const int firstPercent = parameters[CbcParam::SPPGRASPSTAGEFIRSTPERCENT]->intVal();
-  const double initialAllocation = rootSequence == 6
+  const double initialAllocation = rootSequence == CbcParameters::SppSeqSppFpumpUpfront
     ? totalWork
-    : (rootSequence == 5 || rootSequence == 7)
+    : (rootSequence == CbcParameters::SppSeqSppFpumpStaged || rootSequence == CbcParameters::SppSeqSppFpumpShort)
     ? totalWork * firstPercent / 100.0
     : totalWork;
   heuristic.setMaxWork(effortControlled ? 0.0 : totalWork);
@@ -12169,7 +12169,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
     slpValue_ = -1;
     cppValue_ = -1;
     printOptions_ = 0;
-    printMode_ = 0;
+    printMode_ = CbcParameters::PMNormal;
     presolveOptions_ = 0;
     substitution_ = 3;
     dualize_ = 3;

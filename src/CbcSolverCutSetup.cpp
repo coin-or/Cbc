@@ -484,7 +484,7 @@ void installCutGenerators(
 
   // --- Gomory ---
   int gomoryMode = parameters[CbcParam::GOMORYCUTS]->modeVal();
-  if (gomoryMode && (complicatedInteger != 1 || (gomoryMode == 1 || gomoryMode >= 4))) {
+  if (gomoryMode && (complicatedInteger != 1 || (gomoryMode == CbcParameters::CGOn || gomoryMode >= CbcParameters::CGForceOn))) {
     CglGomory gomoryGen;
     gomoryGen.setLimitAtRoot(1000);
     gomoryGen.setLimit(50);
@@ -496,7 +496,7 @@ void installCutGenerators(
     gomoryGen.setAwayAtRoot(0.01);
 #endif
     // Strategy 0 overrides awayAtRoot
-    if (parameters[CbcParam::STRATEGY]->modeVal() == 0)
+    if (parameters[CbcParam::STRATEGY]->modeVal() == CbcParameters::StrategyEasy)
       gomoryGen.setAwayAtRoot(0.05);
     int numberColumns = babModel.getNumCols();
     if (gomoryMode == CbcParameters::CGForceOnBut) {

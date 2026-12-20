@@ -98,11 +98,8 @@ public:
       bookkeeping): call at most once per candidate invocation. */
   bool scheduled(int nodeCount, int depth, int incumbentCount);
 
-  /** Account for a finished real run (time, outcome, back-off). Returns
-      true when a back-off is due: this run closed a `window` of runs and
-      fewer than `minSuccess` of all runs improved the incumbent. everyK then
-      grows by (1 + decay), so with decay 0 it stays the same. */
-  bool finishRun(bool success, double runSeconds, int nodeCount, int solutionCount);
+  /// Account for a finished real run (time, outcome, back-off).
+  void finishRun(bool success, double runSeconds, int nodeCount, int solutionCount);
 
   /// Account for time of an unfinished (skipped midway) attempt
   void addSeconds(double s) { seconds += s; }

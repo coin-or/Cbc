@@ -401,10 +401,14 @@ int CbcHeuristicDINS::solution(double &solutionValue,
       delete newSolver;
     }
     numberTries_++;
-    // The class has its own howOften_, which hides CbcHeuristic::howOften_ that
-    // finish() grows, so grow this one here (the legacy schedule reads it)
-    if (runGuard.finish(finalReturnCode == 1))
-      howOften_ = backedOffInterval(howOften_);
+    runGuard.finish(finalReturnCode == 1);
+    // Legacy back-off, as before 0063f994: after every 10 tries, if fewer
+    // than a third succeeded, grow this class's own howOften_ (the legacy
+    // schedule reads it; it hides CbcHeuristic::howOften_). Each thread's
+    // copy counts its own tries, as in 2.10. Computed in double and
+    // clamped before truncating, so it cannot overflow.
+    if ((numberTries_ % 10) == 0 && numberSuccesses_ * 3 < numberTries_)
+      howOften_ = static_cast< int >(std::min(howOften_ * (1.0 + decayFactor_), 1.0e6));
   }
   return finalReturnCode;
 }

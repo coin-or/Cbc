@@ -66,25 +66,7 @@ int main()
       backoffControls[0].currentEveryK());
     return 1;
   }
-  // finishRun() reports a due back-off even when decay is 0 and everyK
-  // cannot grow: DINS, RINS and VND grow their own legacy interval then, by
-  // their own decayFactor_ (VND's constructor leaves the control's decay 0).
-  CbcHeuristicControl legacy; // legacy schedule, decay 0, window 10
-  int dueAt[2] = { 0, 0 };
-  int nDue = 0;
-  for (int run = 1; run <= 20; ++run) {
-    if (legacy.finishRun(false, 0.0, 100 * run, 0) && nDue < 2)
-      dueAt[nDue++] = run;
-  }
-  if (nDue != 2 || dueAt[0] != 10 || dueAt[1] != 20 || legacy.currentEveryK() != 1) {
-    std::fprintf(stderr, "FAIL decay-0 back-off due %d times (runs %d, %d), everyK %d"
-      " (expected 2 times, runs 10 and 20, everyK 1)\n",
-      nDue, dueAt[0], dueAt[1], legacy.currentEveryK());
-    return 1;
-  }
-
   std::printf("PASS threaded schedule gate admitted %d runs\n", runs.load());
   std::printf("PASS shared backoff interval is %d\n", backoffControls[0].currentEveryK());
-  std::printf("PASS decay-0 back-off due after runs 10 and 20, everyK stays 1\n");
   return 0;
 }

@@ -90,7 +90,7 @@ AC_COIN_CHK_PKG([Nauty],[CbcLib],[nauty])
 # PaPILO as a presolver (-preprocess papilo and its variants), from
 # ThirdParty-Papilo. The PaPILO code is in Cgl's CglPreProcess, which brings
 # in the library, so Cgl must have been built with PaPILO too. That is checked
-# below, once the flags are final.
+# below with a link test.
 AC_COIN_CHK_PKG(Papilo,,[coinpapilo])
 
 #############################################################################
@@ -118,13 +118,19 @@ AC_COIN_CHK_PKG(Miplib3,,[coindatamiplib3],,dataonly)
 
 AC_COIN_CHK_LIB(Cplex,[CbcLib],[-lcplex -lpthread -lm -ldl],[],[],[CPXgetstat])
 
-AC_COIN_FINALIZE_FLAGS([CbcLib OsiCbcLib CbcUnitTest])
-
+# CBCLIB_LFLAGS gets the flags of the packages found through .pc files only
+# in AC_COIN_FINALIZE_FLAGS at the end, and that must be the only call for
+# CbcLib: a second one would copy the expanded flags into CBCLIB_LFLAGS_NOPC,
+# which goes into the static cbc.pc. So ask pkg-config for them here.
 if test $coin_has_papilo = yes ; then
   AC_MSG_CHECKING([whether Cgl was built with PaPILO])
   AC_LANG_PUSH(C++)
   cbc_save_LIBS="$LIBS"
-  LIBS="$CBCLIB_LFLAGS $LIBS"
+  cbc_pc_LFLAGS=
+  if test -n "$CBCLIB_PCFILES" ; then
+    cbc_pc_LFLAGS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --libs $pkg_static $CBCLIB_PCFILES`
+  fi
+  LIBS="$cbc_pc_LFLAGS $CBCLIB_LFLAGS $LIBS"
   AC_LINK_IFELSE(
     [AC_LANG_PROGRAM([[class CglPreProcess;
 void zapPapilo(int pOptions, CglPreProcess *process);]],

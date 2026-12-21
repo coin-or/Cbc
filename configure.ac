@@ -57,13 +57,13 @@ AC_CHECK_HEADERS([signal.h])
 #############################################################################
 
 m4_foreach_w([myvar],[CoinUtils Osi Cgl Clp],
-  [ AC_COIN_CHK_PKG(myvar,[CbcLib OsiCbcLib])
+  [ AC_COIN_CHK_PKG(myvar,[CbcLib OsiCbcLib CbcLibPublic])
     if test $coin_has_[]m4_tolower(myvar) != yes ; then
       AC_MSG_ERROR([Required package myvar is not available.])
     fi
   ])
 
-AC_COIN_CHK_PKG(OsiClp,[CbcLib OsiCbcLib],[osi-clp])
+AC_COIN_CHK_PKG(OsiClp,[CbcLib OsiCbcLib CbcLibPublic],[osi-clp])
 if test $coin_has_osiclp != yes ; then
   AC_MSG_ERROR("Required package OsiClp unavailable.")
 fi
@@ -395,6 +395,7 @@ AC_CONFIG_FILES([doxydoc/doxygen.conf])
 AC_CONFIG_HEADERS([src/config.h src/config_cbc.h src/OsiCbc/config_osicbc.h])
 
 AC_COIN_FINALIZE_FLAGS([CbcLib CbcSolverLib CbcGeneric OsiCbcLib CbcUnitTest])
+AC_COIN_FINALIZE_FLAGS([CbcLibPublic],[skipexport])
 
 # Capture git hash for development builds (records state at configure time)
 AC_MSG_CHECKING([git revision])

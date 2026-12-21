@@ -10,6 +10,8 @@
 #define CbcSolverHeuristics_H
 #include <string>
 
+#include "CbcConfig.h"
+
 void crunchIt(ClpSimplex *model);
 class CbcHeuristicSppGrasp;
 class CbcParameters;
@@ -44,6 +46,7 @@ fixVubs(CbcModel &model, int skipZero2,
     sppGraspOriginalSolution: true if the original-model call returned a
         real-feasible improving SppGrasp solution
     */
+CBCLIB_EXPORT
 int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
   int noPrinting_, int initialPumpTune, int sppGraspOriginal = 0,
   bool sppGraspOriginalSolution = false);

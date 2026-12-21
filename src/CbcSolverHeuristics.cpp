@@ -39,6 +39,7 @@
 #include "CbcParameters.hpp"
 #include "CbcProblemClassifier.hpp"
 #include "CbcStrategy.hpp"
+#include "CbcSolverHeuristics.hpp"
 
 void configureSppGraspCoverageTuning(CbcHeuristicSppGrasp &heuristic, CbcParameters &parameters,
   const std::string &stage)

@@ -1062,7 +1062,7 @@ Whether to use combine solution heuristic
 
 This switches on a heuristic which does branch and cut on the problem given by just using variables which have appeared in one or more solutions. It is obviously only tried after two or more solutions.Value 'on' means to use the heuristic in each node of the tree, i.e. after preprocessing. Value 'before' means use the heuristic only if option doHeuristics is used. Value 'both' means to use the heuristic if option doHeuristics is used and during solve.
 
-**Values:** `off`, `on`, `both`, `before`, `onequick`, `bothquick`, `beforequick` (default: `off`)
+**Values:** `off`, `on`, `both`, `before`, `onquick`, `bothquick`, `beforequick` (default: `off`)
 
 #### `-combine2Solutions`
 

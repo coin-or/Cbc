@@ -1706,7 +1706,12 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     heuristic6.setHeuristicName("RENS");
     heuristic6.setFractionSmall(0.4);
     heuristic6.setFeasibilityPumpOptions(1008003);
-    int numberNodes = 50; // on, both, before
+    // 'dj' and 'djbefore' (in the pass where they don't add the variants)
+    // take the 50 nodes of 'on'. 2.10's table gave them -1, but
+    // smallBranchAndBound() reads a negative count as "numberNodes_ rows are
+    // the original ones, the rest are cuts" (the restart's convention), and
+    // with numberNodes_ = -1 it wrote outside its row-type array.
+    int numberNodes = 50; // on, both, before, dj, djbefore
     switch (useRENS) {
     case CbcParameters::HeurTwoHundred:
     case CbcParameters::HeurUseSolution:
@@ -1717,10 +1722,6 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
       break;
     case CbcParameters::HeurTenThousand:
       numberNodes = 10000;
-      break;
-    case CbcParameters::HeurDj:
-    case CbcParameters::HeurDjBefore:
-      numberNodes = -1;
       break;
     default:
       break;

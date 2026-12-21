@@ -20,7 +20,8 @@
  *
  * It also checks that the LP commands (-initialSolve, -dualSimplex,
  * -primalSimplex, and -solve on an LP) report two small unbounded LPs as
- * unbounded rather than optimal.
+ * unbounded rather than optimal, and that the heuristic keywords Rens 'dj',
+ * 'djbefore' and 'usesolution' and DINS/RINS 'often' solve the knapsack.
  *
  * Usage: cbcmain1-test
  * Exit code: 0 = all checks passed, 1 = one or more checks failed.
@@ -29,8 +30,10 @@
 #include "CbcCompareDefault.hpp"
 #include "CbcEventHandler.hpp"
 #include "CbcFullNodeInfo.hpp"
+#include "CbcHeuristicRENS.hpp"
 #include "CbcModel.hpp"
 #include "CbcSolver.hpp"
+#include "CbcSolverHeuristics.hpp"
 #include "CoinPackedMatrix.hpp"
 #include "OsiClpSolverInterface.hpp"
 
@@ -51,6 +54,8 @@ void check(bool cond, const std::string &msg)
   } else {
     printf("  ok:   %s\n", msg.c_str());
   }
+  // keep the results in the log if a later solve crashes
+  fflush(stdout);
 }
 
 /* max sum p_j x_j s.t. sum w_ij x_j <= c_i (i = 0, 1, 2), x binary */
@@ -342,6 +347,70 @@ void testUnboundedLp()
   }
 }
 
+/* The keywords of -rens, -dins and -rins that select more than a pass.
+ * Rens 'djbefore', in the tree, and 'dj', in the -doHeuristic pass, used to
+ * give plain RENS the node count -1 (2.10's table). smallBranchAndBound()
+ * reads a negative count as the restart's "the first numberNodes_ rows are
+ * the original ones", and with numberNodes_ = -1 it wrote outside its
+ * row-type array (vpm2 and p0548 crashed). doHeuristics() type 1 only adds
+ * the tree heuristics, so their node counts can be checked directly. Then
+ * the knapsack is solved with each keyword. */
+void testHeuristicKeywords()
+{
+  printf("heuristic keywords:\n");
+  {
+    OsiClpSolverInterface solver;
+    loadKnapsack(solver);
+    CbcModel model(solver);
+    CbcParameters parameters;
+    CbcMain0(model, parameters);
+    parameters[CbcParam::RENS]->setKwdVal("djbefore");
+    doHeuristics(&model, 1, parameters, 1, 0);
+    int numberRens = 0;
+    int numberNegative = 0;
+    for (int i = 0; i < model.numberHeuristics(); i++) {
+      const CbcHeuristicRENS *rens = dynamic_cast< const CbcHeuristicRENS * >(model.heuristic(i));
+      if (rens) {
+        numberRens++;
+        printf("  %s: %d nodes\n", rens->heuristicName(), rens->numberNodes());
+        if (rens->numberNodes() < 0)
+          numberNegative++;
+      }
+    }
+    check(numberRens > 0 && !numberNegative,
+      "-rens=djbefore: no RENS in the tree has a negative node count");
+  }
+  double optimum;
+  {
+    OsiClpSolverInterface solver;
+    loadKnapsack(solver);
+    CbcModel model(solver);
+    solve(model, std::vector< std::string >());
+    optimum = model.getObjValue();
+  }
+  const char *const keywords[][2] = { { "-rens=dj", "-doHeuristic=on" },
+    { "-rens=djbefore", "-doHeuristic=on" }, { "-rens=djbefore", NULL },
+    { "-rens=usesolution", "-doHeuristic=on" }, { "-dins=often", NULL },
+    { "-rins=often", NULL } };
+  for (const auto &keyword : keywords) {
+    OsiClpSolverInterface solver;
+    loadKnapsack(solver);
+    CbcModel model(solver);
+    std::vector< std::string > options;
+    options.push_back("-preprocess=off");
+    options.push_back("-heuristicsOnOff=off");
+    options.push_back(keyword[0]);
+    if (keyword[1])
+      options.push_back(keyword[1]);
+    solve(model, options);
+    std::string text = keyword[0];
+    if (keyword[1])
+      text += std::string(" ") + keyword[1];
+    check(model.isProvenOptimal() && fabs(model.getObjValue() - optimum) <= 1.0e-6,
+      text + ": optimal");
+  }
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -359,6 +428,7 @@ int main(int argc, char **argv)
   testLegacyDiveSchedule();
   testDirectionalFewest();
   testUnboundedLp();
+  testHeuristicKeywords();
   if (g_failures) {
     printf("%d check(s) failed\n", g_failures);
     return 1;

@@ -17,7 +17,12 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 # any build, including out-of-source builds such as those of coinbrew and
 # the generic CI: the in-process tests that build their own fixtures
 # (also run by run-mip-sanity-tests, see below) and, if the Sample data is
-# available, a solve of p0033 with the cbc executable.
+# available, a solve of p0033 with the cbc executable. In a build without
+# ASL it also checks that `cbc dummy -AMPL -stop` says "No match for AMPL":
+# Pyomo runs that to see whether cbc can read .nl files. It also checks the
+# command line: '--' reads the model from standard input, 'model.mps solve'
+# (2.10's form) still solves, and a parameter or action name given without
+# its '-' is reported and stops the run with an error.
 
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
@@ -31,6 +36,22 @@ test: $(QUICK_TESTS)
 	done
 if COIN_HAS_SAMPLE
 	../src/cbc$(EXEEXT) `$(CYGPATH_W) $(SAMPLE_DATA)/p0033.mps` -solve -quit
+	@cat `$(CYGPATH_W) $(SAMPLE_DATA)/p0033.mps` | ../src/cbc$(EXEEXT) -- -solve -quit | \
+	  grep 'Objective value: *3089' > /dev/null || \
+	  { echo "cat p0033.mps | cbc -- -solve: p0033 not solved" ; exit 1 ; }
+	@../src/cbc$(EXEEXT) `$(CYGPATH_W) $(SAMPLE_DATA)/p0033.mps` solve -quit | \
+	  grep 'Objective value: *3089' > /dev/null || \
+	  { echo "cbc p0033.mps solve: p0033 not solved" ; exit 1 ; }
+endif
+	@../src/cbc$(EXEEXT) solu -quit | grep "keyword 'solu' is an action name" > /dev/null || \
+	  { echo "cbc solu: not named as an action" ; exit 1 ; }
+	@../src/cbc$(EXEEXT) -log 0 knapsack on -quit > stray.out ; \
+	  if test $$? -eq 0 || ! grep "keyword 'knapsack' is a parameter name" stray.out > /dev/null ; then \
+	    echo "cbc -log 0 knapsack on: no error" ; rm -f stray.out ; exit 1 ; fi ; \
+	  rm -f stray.out
+if !COIN_HAS_ASL
+	@../src/cbc$(EXEEXT) dummy -AMPL -stop | grep 'No match for AMPL' > /dev/null || \
+	  { echo "cbc dummy -AMPL -stop: no 'No match for AMPL'" ; exit 1 ; }
 endif
 
 ########################################################################

@@ -9,11 +9,13 @@
 
 #include "ClpSimplex.hpp"
 #include "ClpNode.hpp"
+#include "CbcConfig.h"
 
 /** Defines a general subproblem
     Basis will be made more compact later
 */
 class CoinWarmStartDiff;
+class OsiSolverInterface;
 class CBCLIB_EXPORT CbcSubProblem {
 
 public:

@@ -112,7 +112,7 @@ int main(int argc, char **argv)
   }
 
   CbcSolverUsefulData cbcData;
-  cbcData.noPrinting_ = false;
+  cbcData.enablePrinting();
   OsiClpSolverInterface lp;
 
   lp.readMps(argv[1]);

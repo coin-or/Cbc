@@ -11,6 +11,8 @@
 #ifndef CbcNWay_H
 #define CbcNWay_H
 
+#include "CbcBranchBase.hpp"
+
 class CBCLIB_EXPORT CbcNWay : public CbcObject {
 
 public:

@@ -51,6 +51,10 @@ jobs:
         if: ${{ matrix.arch != 'msvc' }}
         run: |
           echo "host_flag=--host=${{ matrix.arch }}-w64-mingw32" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      # pkgconf is installed for every arch, msvc included. Without it,
+      # configure finds Strawberry Perl's pkg-config, which reports
+      # Windows-style paths (D:/...) unless MSYS2's perl happens to be
+      # installed, and the tests then cannot find their DLLs (see below).
       - name: Set up msys with ${{ matrix.msystem }}
         uses: msys2/setup-msys2@v2
         with:
@@ -58,6 +62,7 @@ jobs:
           install: >-
             base-devel
             git
+            pkgconf
             zip
           path-type: inherit
           msystem: ${{ matrix.msystem }}
@@ -85,6 +90,9 @@ jobs:
           ADD_BUILD_ARGS+=( --verbosity 2 )
           [[ ${{ matrix.debug }} == "true" ]] && ADD_BUILD_ARGS+=( --enable-debug )
           [[ ${{ matrix.arch }} == "msvc" ]] && ADD_BUILD_ARGS+=( --enable-msvc )
+          # No readline: its DLL is GPL-3.0-or-later and would have to ship with
+          # the EPL-2.0 binaries. Only line editing at the interactive prompt is lost.
+          ADD_BUILD_ARGS+=( --disable-readline )
           ./coinbrew/coinbrew fetch ${{ github.event.repository.name }} --skip-update "${ADD_ARGS[@]}"
           ./coinbrew/coinbrew build ${{ github.event.repository.name }} ${{ env.host_flag }} \
           "${ADD_ARGS[@]}" "${ADD_BUILD_ARGS[@]}"
@@ -109,6 +117,62 @@ jobs:
           echo "package_suffix=${{ matrix.arch }}-w64-${{ matrix.msystem }}${{ matrix.suffix }}" >> $GITHUB_ENV
         shell: msys2 {0}
         if: ${{ matrix.arch != 'msvc' }}
+      # The ucrt64 binaries import DLLs from MSYS2 (libgcc_s_seh-1,
+      # libstdc++-6, libwinpthread-1, LAPACK, zlib, ...). Copy them
+      # into dist/bin, following the imports of each copied DLL until nothing
+      # new is found, so that the artifact and the release zip run on Windows
+      # without MSYS2. Only DLLs from ${MINGW_PREFIX}/bin are copied; Windows
+      # system DLLs (KERNEL32, api-ms-win-crt-*, ...) are left alone. The
+      # package, version and license of each copied DLL are listed in
+      # share/licenses/msys2/bundled-dlls.txt, next to the license files that
+      # the packages install.
+      - name: Bundle MSYS2 runtime DLLs
+        if: ${{ matrix.arch != 'msvc' }}
+        run: |
+          set -eo pipefail
+          objdump="${MINGW_PREFIX}/bin/objdump"
+          [ -x "$objdump" ] || objdump=objdump
+          licdir=dist/share/licenses/msys2
+          mkdir -p dist/bin "$licdir"
+          : > "$licdir/bundled-dlls.txt"
+          declare -A seen
+          notcopied=()
+          mapfile -t queue < <(find dist -iname '*.exe' -o -iname '*.dll')
+          while [ ${#queue[@]} -gt 0 ]; do
+            next=()
+            for f in "${queue[@]}"; do
+              for dll in $("$objdump" -p "$f" | sed -n 's/^[[:space:]]*DLL Name: //p' | tr -d '\r'); do
+                key=${dll,,}
+                [ -z "${seen[$key]}" ] || continue
+                seen[$key]=1
+                [ ! -e "dist/bin/$dll" ] || continue
+                src="${MINGW_PREFIX}/bin/$dll"
+                if [ ! -f "$src" ]; then
+                  notcopied+=("$dll")
+                  continue
+                fi
+                cp "$src" dist/bin/
+                next+=("dist/bin/$dll")
+                pkg=$(pacman -Qqo "$src" 2>/dev/null || true)
+                if [ -z "$pkg" ]; then
+                  echo "Bundled $dll (no package owns it)"
+                  printf '%s\t%s\n' "$dll" "unknown package" >> "$licdir/bundled-dlls.txt"
+                  continue
+                fi
+                lic=$(pacman -Qi "$pkg" | sed -n 's/^Licenses *: //p')
+                echo "Bundled $dll from $(pacman -Q "$pkg") ($lic)"
+                printf '%s\t%s\t%s\n' "$dll" "$(pacman -Q "$pkg")" "$lic" >> "$licdir/bundled-dlls.txt"
+                for file in $(pacman -Qql "$pkg" | grep '/share/licenses/.*[^/]$' || true); do
+                  mkdir -p "$licdir/$pkg"
+                  cp "$file" "$licdir/$pkg/"
+                done
+              done
+            done
+            queue=("${next[@]}")
+          done
+          echo "Not bundled (Windows system DLLs, or not found in ${MINGW_PREFIX}/bin):"
+          printf '  %s\n' "${notcopied[@]}"
+        shell: msys2 {0}
       - name: Upload artifact
         uses: actions/upload-artifact@v6
         with:

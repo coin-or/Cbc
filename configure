@@ -662,6 +662,8 @@ ac_subst_vars='am__EXEEXT_FALSE
 am__EXEEXT_TRUE
 LTLIBOBJS
 LIBOBJS
+CBCLIBPUBLIC_CFLAGS_NOPC
+CBCLIBPUBLIC_LFLAGS_NOPC
 CBCUNITTEST_CFLAGS_NOPC
 CBCUNITTEST_LFLAGS_NOPC
 OSICBCLIB_CFLAGS_NOPC
@@ -738,6 +740,9 @@ COIN_HAS_OSI_FALSE
 COIN_HAS_OSI_TRUE
 COIN_HAS_COINUTILS_FALSE
 COIN_HAS_COINUTILS_TRUE
+CBCLIBPUBLIC_PCFILES
+CBCLIBPUBLIC_CFLAGS
+CBCLIBPUBLIC_LFLAGS
 OSICBCLIB_PCFILES
 OSICBCLIB_CFLAGS
 OSICBCLIB_LFLAGS
@@ -19553,6 +19558,9 @@ printf %s "checking for package CoinUtils... " >&6; }
 
 
 
+
+
+
   coin_has_coinutils=noInfo
   if test x"$COIN_SKIP_PROJECTS" != x ; then
     for pkg in `echo $COIN_SKIP_PROJECTS | tr '[:upper:]' '[:lower:]'` ; do
@@ -19776,6 +19784,9 @@ printf "%s\n" "#define CBC_HAS_COINUTILS 1" >>confdefs.h
       OSICBCLIB_PCFILES="$coinutils_pcfiles $OSICBCLIB_PCFILES"
        OSICBCLIB_LFLAGS="$coinutils_lflags $OSICBCLIB_LFLAGS"
        OSICBCLIB_CFLAGS="$coinutils_cflags $OSICBCLIB_CFLAGS"
+      CBCLIBPUBLIC_PCFILES="$coinutils_pcfiles $CBCLIBPUBLIC_PCFILES"
+       CBCLIBPUBLIC_LFLAGS="$coinutils_lflags $CBCLIBPUBLIC_LFLAGS"
+       CBCLIBPUBLIC_CFLAGS="$coinutils_cflags $CBCLIBPUBLIC_CFLAGS"
 
 
 
@@ -19793,6 +19804,9 @@ printf "%s\n" "#define CBC_HAS_COINUTILS 1" >>confdefs.h
 
   { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for package Osi" >&5
 printf %s "checking for package Osi... " >&6; }
+
+
+
 
 
 
@@ -20027,6 +20041,9 @@ printf "%s\n" "#define CBC_HAS_OSI 1" >>confdefs.h
       OSICBCLIB_PCFILES="$osi_pcfiles $OSICBCLIB_PCFILES"
        OSICBCLIB_LFLAGS="$osi_lflags $OSICBCLIB_LFLAGS"
        OSICBCLIB_CFLAGS="$osi_cflags $OSICBCLIB_CFLAGS"
+      CBCLIBPUBLIC_PCFILES="$osi_pcfiles $CBCLIBPUBLIC_PCFILES"
+       CBCLIBPUBLIC_LFLAGS="$osi_lflags $CBCLIBPUBLIC_LFLAGS"
+       CBCLIBPUBLIC_CFLAGS="$osi_cflags $CBCLIBPUBLIC_CFLAGS"
 
 
 
@@ -20044,6 +20061,9 @@ printf "%s\n" "#define CBC_HAS_OSI 1" >>confdefs.h
 
   { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for package Cgl" >&5
 printf %s "checking for package Cgl... " >&6; }
+
+
+
 
 
 
@@ -20278,6 +20298,9 @@ printf "%s\n" "#define CBC_HAS_CGL 1" >>confdefs.h
       OSICBCLIB_PCFILES="$cgl_pcfiles $OSICBCLIB_PCFILES"
        OSICBCLIB_LFLAGS="$cgl_lflags $OSICBCLIB_LFLAGS"
        OSICBCLIB_CFLAGS="$cgl_cflags $OSICBCLIB_CFLAGS"
+      CBCLIBPUBLIC_PCFILES="$cgl_pcfiles $CBCLIBPUBLIC_PCFILES"
+       CBCLIBPUBLIC_LFLAGS="$cgl_lflags $CBCLIBPUBLIC_LFLAGS"
+       CBCLIBPUBLIC_CFLAGS="$cgl_cflags $CBCLIBPUBLIC_CFLAGS"
 
 
 
@@ -20295,6 +20318,9 @@ printf "%s\n" "#define CBC_HAS_CGL 1" >>confdefs.h
 
   { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for package Clp" >&5
 printf %s "checking for package Clp... " >&6; }
+
+
+
 
 
 
@@ -20529,6 +20555,9 @@ printf "%s\n" "#define CBC_HAS_CLP 1" >>confdefs.h
       OSICBCLIB_PCFILES="$clp_pcfiles $OSICBCLIB_PCFILES"
        OSICBCLIB_LFLAGS="$clp_lflags $OSICBCLIB_LFLAGS"
        OSICBCLIB_CFLAGS="$clp_cflags $OSICBCLIB_CFLAGS"
+      CBCLIBPUBLIC_PCFILES="$clp_pcfiles $CBCLIBPUBLIC_PCFILES"
+       CBCLIBPUBLIC_LFLAGS="$clp_lflags $CBCLIBPUBLIC_LFLAGS"
+       CBCLIBPUBLIC_CFLAGS="$clp_cflags $CBCLIBPUBLIC_CFLAGS"
 
 
 
@@ -20548,6 +20577,9 @@ printf "%s\n" "#define CBC_HAS_CLP 1" >>confdefs.h
 
   { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking for package OsiClp" >&5
 printf %s "checking for package OsiClp... " >&6; }
+
+
+
 
 
 
@@ -20782,6 +20814,9 @@ printf "%s\n" "#define CBC_HAS_OSICLP 1" >>confdefs.h
       OSICBCLIB_PCFILES="$osiclp_pcfiles $OSICBCLIB_PCFILES"
        OSICBCLIB_LFLAGS="$osiclp_lflags $OSICBCLIB_LFLAGS"
        OSICBCLIB_CFLAGS="$osiclp_cflags $OSICBCLIB_CFLAGS"
+      CBCLIBPUBLIC_PCFILES="$osiclp_pcfiles $CBCLIBPUBLIC_PCFILES"
+       CBCLIBPUBLIC_LFLAGS="$osiclp_lflags $CBCLIBPUBLIC_LFLAGS"
+       CBCLIBPUBLIC_CFLAGS="$osiclp_cflags $CBCLIBPUBLIC_CFLAGS"
 
 
 
@@ -24141,6 +24176,37 @@ printf "%s\n" "#define OSICBCLIB_EXPORT $libexport_attribute" >>confdefs.h
 printf "%s\n" "#define CBCUNITTEST_EXPORT $libexport_attribute" >>confdefs.h
 
       CBCUNITTEST_CFLAGS="${CBCUNITTEST_CFLAGS} -DCBCUNITTEST_BUILD"
+
+
+
+
+   if test "$BUILDTOOLS_DEBUG" = 1 ; then
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: FINALIZE_FLAGS for CbcLibPublic:" >&5
+printf "%s\n" "$as_me: FINALIZE_FLAGS for CbcLibPublic:" >&6;}
+      fi
+      CBCLIBPUBLIC_LFLAGS_NOPC=$CBCLIBPUBLIC_LFLAGS
+
+      CBCLIBPUBLIC_CFLAGS_NOPC=$CBCLIBPUBLIC_CFLAGS
+
+      if test -n "${CBCLIBPUBLIC_PCFILES}" ; then
+        temp_CFLAGS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --cflags ${CBCLIBPUBLIC_PCFILES}`
+        temp_LFLAGS=`PKG_CONFIG_PATH="$COIN_PKG_CONFIG_PATH" $PKG_CONFIG --libs $pkg_static ${CBCLIBPUBLIC_PCFILES}`
+        CBCLIBPUBLIC_CFLAGS="$temp_CFLAGS ${CBCLIBPUBLIC_CFLAGS}"
+        CBCLIBPUBLIC_LFLAGS="$temp_LFLAGS ${CBCLIBPUBLIC_LFLAGS}"
+      fi
+
+      if test "$BUILDTOOLS_DEBUG" = 1 ; then
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CBCLIBPUBLIC_LFLAGS_NOPC: \"${CBCLIBPUBLIC_LFLAGS_NOPC}\"" >&5
+printf "%s\n" "$as_me: CBCLIBPUBLIC_LFLAGS_NOPC: \"${CBCLIBPUBLIC_LFLAGS_NOPC}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CBCLIBPUBLIC_CFLAGS_NOPC: \"${CBCLIBPUBLIC_CFLAGS_NOPC}\"" >&5
+printf "%s\n" "$as_me: CBCLIBPUBLIC_CFLAGS_NOPC: \"${CBCLIBPUBLIC_CFLAGS_NOPC}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: adding \"${CBCLIBPUBLIC_PCFILES}\"" >&5
+printf "%s\n" "$as_me: adding \"${CBCLIBPUBLIC_PCFILES}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CBCLIBPUBLIC_LFLAGS: \"${CBCLIBPUBLIC_LFLAGS}\"" >&5
+printf "%s\n" "$as_me: CBCLIBPUBLIC_LFLAGS: \"${CBCLIBPUBLIC_LFLAGS}\"" >&6;}
+        { printf "%s\n" "$as_me:${as_lineno-$LINENO}: CBCLIBPUBLIC_CFLAGS: \"${CBCLIBPUBLIC_CFLAGS}\"" >&5
+printf "%s\n" "$as_me: CBCLIBPUBLIC_CFLAGS: \"${CBCLIBPUBLIC_CFLAGS}\"" >&6;}
+      fi
 
 
 

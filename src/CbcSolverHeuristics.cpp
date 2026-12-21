@@ -39,6 +39,7 @@
 #include "CbcParameters.hpp"
 #include "CbcProblemClassifier.hpp"
 #include "CbcStrategy.hpp"
+#include "CbcSolverHeuristics.hpp"
 
 void configureSppGraspCoverageTuning(CbcHeuristicSppGrasp &heuristic, CbcParameters &parameters,
   const std::string &stage)
@@ -1674,8 +1675,12 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     model->addHeuristic(&heuristic3a);
     anyToDo = true;
   }
-  if ((useRENS == 7 && kType == 1) || (useRENS == 8 && kType == 2)) {
-    useRENS = 1 + 2 * (useRENS - 7);
+  // Rens 'dj' (in the tree) and 'djbefore' (in the doHeuristics pass) add two
+  // RENS variants, then plain RENS as for 'on' and 'before'.
+  if ((useRENS == CbcParameters::HeurDj && kType == 1)
+    || (useRENS == CbcParameters::HeurDjBefore && kType == 2)) {
+    useRENS = (useRENS == CbcParameters::HeurDj) ? CbcParameters::CGOn // 'on'
+                                                 : CbcParameters::CGIfMove; // 'before'
     CbcHeuristicRENS heuristic6a(*model);
     heuristic6a.setHeuristicName("RENSdj");
     heuristic6a.setFractionSmall(0.6 /*3.4*/);
@@ -1694,14 +1699,36 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     heuristic6a.setRensType(2 + 16);
     model->addHeuristic(&heuristic6a);
   }
-  if ((useRENS >= kType && useRENS <= kType + 1) || useRENS > 2) {
+  // RENS's own keywords (200, 1000, 10000, dj, djbefore, usesolution) run it
+  // in both passes, as 'both' does.
+  if ((useRENS >= kType && useRENS <= kType + 1)
+    || useRENS > CbcParameters::CGIfMove) {
     CbcHeuristicRENS heuristic6(*model);
     heuristic6.setHeuristicName("RENS");
     heuristic6.setFractionSmall(0.4);
     heuristic6.setFeasibilityPumpOptions(1008003);
-    int nodes[] = { -2, 50, 50, 50, 200, 1000, 10000, -1, -1, 200 };
-    heuristic6.setNumberNodes(nodes[useRENS]);
-    heuristic6.setRensType(useRENS != 9 ? 0 : 32);
+    // 'dj' and 'djbefore' (in the pass where they don't add the variants)
+    // take the 50 nodes of 'on'. 2.10's table gave them -1, but
+    // smallBranchAndBound() reads a negative count as "numberNodes_ rows are
+    // the original ones, the rest are cuts" (the restart's convention), and
+    // with numberNodes_ = -1 it wrote outside its row-type array.
+    int numberNodes = 50; // on, both, before, dj, djbefore
+    switch (useRENS) {
+    case CbcParameters::HeurTwoHundred:
+    case CbcParameters::HeurUseSolution:
+      numberNodes = 200;
+      break;
+    case CbcParameters::HeurOneThousand:
+      numberNodes = 1000;
+      break;
+    case CbcParameters::HeurTenThousand:
+      numberNodes = 10000;
+      break;
+    default:
+      break;
+    }
+    heuristic6.setNumberNodes(numberNodes);
+    heuristic6.setRensType(useRENS == CbcParameters::HeurUseSolution ? 32 : 0);
     model->addHeuristic(&heuristic6);
     anyToDo = true;
   }
@@ -1923,11 +1950,14 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     model->addHeuristic(&heuristic);
     anyToDo = true;
   }
-  if (useDINS >= kType && useDINS <= kType + 1) {
+  // 'often' is 'on' with a smaller decay factor, so DINS backs off less
+  // after unsuccessful calls.
+  if ((useDINS >= kType && useDINS <= kType + 1)
+    || (useDINS == CbcParameters::HeurOften && kType == 1)) {
     CbcHeuristicDINS heuristic5a(*model);
     heuristic5a.setHeuristicName("DINS");
     heuristic5a.setFractionSmall(0.6);
-    if (useDINS < 4)
+    if (useDINS != CbcParameters::HeurOften)
       heuristic5a.setDecayFactor(5.0);
     else
       heuristic5a.setDecayFactor(1.5);
@@ -1936,7 +1966,9 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     model->addHeuristic(&heuristic5a);
     anyToDo = true;
   }
-  if (useRINS >= kType && useRINS <= kType + 1) {
+  // 'often' is 'on' with a smaller decay factor, as for DINS.
+  if ((useRINS >= kType && useRINS <= kType + 1)
+    || (useRINS == CbcParameters::HeurOften && kType == 1)) {
     CbcHeuristicRINS heuristic5(*model);
     heuristic5.setHeuristicName("RINS");
     // fractionSmall_=1.0 (no restriction on which columns count as
@@ -1946,7 +1978,7 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     // (27.0%->23.1%) monotonically as fractionSmall increases. See
     // RINS-FIXTURES.md's "Primal-gap impact and VND parameter tuning"
     // section. Was 0.5/0.6.
-    if (useRINS < 4) {
+    if (useRINS != CbcParameters::HeurOften) {
       heuristic5.setFractionSmall(1.0);
       heuristic5.setDecayFactor(5.0);
     } else {
@@ -1982,12 +2014,30 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     model->addHeuristic(&heuristic13);
     anyToDo = true;
   }
-  if (useCombine >= kType && (useCombine - 1) % 3 <= kType) {
+  // 'onquick', 'bothquick' and 'beforequick' run when 'on', 'both' and
+  // 'before' do, with the quick search.
+  int combineWhen = useCombine;
+  bool combineQuick = true;
+  switch (useCombine) {
+  case CbcParameters::HeurOnQuick:
+    combineWhen = CbcParameters::CGOn; // 'on'
+    break;
+  case CbcParameters::HeurBothQuick:
+    combineWhen = CbcParameters::CGRoot; // 'both'
+    break;
+  case CbcParameters::HeurBeforeQuick:
+    combineWhen = CbcParameters::CGIfMove; // 'before'
+    break;
+  default:
+    combineQuick = false;
+    break;
+  }
+  if (combineWhen >= kType && combineWhen <= kType + 1) {
     CbcHeuristicLocal heuristic2(*model);
     heuristic2.setHeuristicName("combine solutions");
     heuristic2.setFractionSmall(0.5);
     int searchType = 1;
-    if (useCombine > 3)
+    if (combineQuick)
       searchType += 10; // experiment
     heuristic2.setSearchType(searchType);
     applyHeuristicControl(heuristic2, parameters, hcIdsCOMBINE);

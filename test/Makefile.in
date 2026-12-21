@@ -509,8 +509,9 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 # ASL it also checks that `cbc dummy -AMPL -stop` says "No match for AMPL":
 # Pyomo runs that to see whether cbc can read .nl files. It also checks the
 # command line: '--' reads the model from standard input, 'model.mps solve'
-# (2.10's form) still solves, and a parameter or action name given without
-# its '-' is reported and stops the run with an error.
+# (2.10's form) still solves, -direction max and min give p0033's maximum
+# and minimum, and a parameter or action name given without its '-' is
+# reported and stops the run with an error.
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
 	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT) \
@@ -793,7 +794,9 @@ sos_capi_test_LDADD = ../src/libCbc.la
 # count, the best possible objective and the other parameters set on the
 # command line. Solves a small multidimensional knapsack built in-process
 # under a node limit, a solution limit and to optimality, and checks all of
-# these on the caller's model. No fixture data needed.
+# these on the caller's model. Also solves it with the heuristic keywords
+# Rens dj/djbefore/usesolution and DINS/RINS often, and checks that Rens
+# djbefore gives no RENS a negative node count. No fixture data needed.
 cbcmain1_test_SOURCES = cbcmain1-test.cpp
 cbcmain1_test_LDADD = ../src/libCbc.la
 
@@ -1902,6 +1905,12 @@ test: $(QUICK_TESTS)
 @COIN_HAS_SAMPLE_TRUE@	@../src/cbc$(EXEEXT) `$(CYGPATH_W) $(SAMPLE_DATA)/p0033.mps` solve -quit | \
 @COIN_HAS_SAMPLE_TRUE@	  grep 'Objective value: *3089' > /dev/null || \
 @COIN_HAS_SAMPLE_TRUE@	  { echo "cbc p0033.mps solve: p0033 not solved" ; exit 1 ; }
+@COIN_HAS_SAMPLE_TRUE@	@../src/cbc$(EXEEXT) `$(CYGPATH_W) $(SAMPLE_DATA)/p0033.mps` -ratioGap 0 -allowableGap 0 \
+@COIN_HAS_SAMPLE_TRUE@	  -direction max -solve -quit | grep 'Objective value: *5201' > /dev/null || \
+@COIN_HAS_SAMPLE_TRUE@	  { echo "cbc p0033.mps -direction max: maximum 5201 not found" ; exit 1 ; }
+@COIN_HAS_SAMPLE_TRUE@	@../src/cbc$(EXEEXT) `$(CYGPATH_W) $(SAMPLE_DATA)/p0033.mps` -ratioGap 0 -allowableGap 0 \
+@COIN_HAS_SAMPLE_TRUE@	  -direction min -solve -quit | grep 'Objective value: *3089' > /dev/null || \
+@COIN_HAS_SAMPLE_TRUE@	  { echo "cbc p0033.mps -direction min: minimum 3089 not found" ; exit 1 ; }
 	@../src/cbc$(EXEEXT) solu -quit | grep "keyword 'solu' is an action name" > /dev/null || \
 	  { echo "cbc solu: not named as an action" ; exit 1 ; }
 	@../src/cbc$(EXEEXT) -log 0 knapsack on -quit > stray.out ; \

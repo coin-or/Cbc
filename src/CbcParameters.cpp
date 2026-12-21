@@ -4611,7 +4611,7 @@ void CbcParameters::addCbcSolverHeurParams()
       parameters_[code]->appendKwd("auto", CbcParameters::CGOn);
       break;
     case CbcParam::COMBINE:
-      parameters_[code]->appendKwd("onequick", CbcParameters::HeurOneQuick);
+      parameters_[code]->appendKwd("onquick", CbcParameters::HeurOnQuick);
       parameters_[code]->appendKwd("bothquick", CbcParameters::HeurBothQuick);
       parameters_[code]->appendKwd("beforequick", CbcParameters::HeurBeforeQuick);
       break;
@@ -4621,6 +4621,7 @@ void CbcParameters::addCbcSolverHeurParams()
     case CbcParam::LOCALTREE:
       parameters_[code]->appendKwd("off", CbcParameters::HeurOff);
       parameters_[code]->appendKwd("on", CbcParameters::HeurOn);
+      break;
     case CbcParam::PROXIMITY:
       parameters_[code]->appendKwd("10", CbcParameters::HeurTen);
       parameters_[code]->appendKwd("100", CbcParameters::HeurOneHundred);

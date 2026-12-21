@@ -35,7 +35,9 @@
 #include "CbcSolver.hpp"
 #include "CbcSolverHeuristics.hpp"
 #include "CoinPackedMatrix.hpp"
+#include "CglKnapsackCover.hpp"
 #include "OsiClpSolverInterface.hpp"
+#include "OsiCuts.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -45,6 +47,38 @@
 namespace {
 
 int g_failures = 0;
+
+struct RowAddCounts {
+  int single = 0;
+  int batches = 0;
+  int batchRows = 0;
+};
+
+class CountingOsiClp : public OsiClpSolverInterface {
+public:
+  explicit CountingOsiClp(RowAddCounts &counts) : counts_(&counts) {}
+  OsiSolverInterface *clone(bool copyData = true) const override
+  {
+    return copyData ? new CountingOsiClp(*this) : new CountingOsiClp(*counts_);
+  }
+  using OsiClpSolverInterface::addRow;
+  using OsiClpSolverInterface::addRows;
+  void addRow(const CoinPackedVectorBase &row, double lower, double upper) override
+  {
+    ++counts_->single;
+    OsiClpSolverInterface::addRow(row, lower, upper);
+  }
+  void addRows(int count, const CoinPackedVectorBase *const *rows,
+    const double *lower, const double *upper) override
+  {
+    ++counts_->batches;
+    counts_->batchRows += count;
+    OsiClpSolverInterface::addRows(count, rows, lower, upper);
+  }
+
+private:
+  RowAddCounts *counts_;
+};
 
 void check(bool cond, const std::string &msg)
 {
@@ -347,6 +381,64 @@ void testUnboundedLp()
   }
 }
 
+void testPreRootBatch()
+{
+  for (int testCase = 0; testCase < 5; ++testCase) {
+    const bool withCuts = testCase != 0;
+    const bool shouldAdd = testCase == 2;
+    RowAddCounts counts;
+    CountingOsiClp si(counts);
+    CoinPackedMatrix matrix(false, 0, 0);
+    matrix.setDimensions(0, 6);
+    int first[] = { 0, 1, 2 }, second[] = { 3, 4, 5 };
+    double weights[] = { 6, 6, 5 };
+    matrix.appendRow(3, first, weights);
+    matrix.appendRow(3, second, weights);
+    double lower[] = { 0, 0, 0, 0, 0, 0 }, upper[] = { 1, 1, 1, 1, 1, 1 };
+    double objective[] = { 1, 1, 1, 1, 1, 1 };
+    double rowLower[] = { -COIN_DBL_MAX, -COIN_DBL_MAX };
+    double rowUpper[] = { withCuts ? 10.0 : 17.0, withCuts ? 10.0 : 17.0 };
+    si.loadProblem(matrix, lower, upper, objective, rowLower, rowUpper);
+    for (int j = 0; j < 6; ++j)
+      si.setInteger(j);
+    si.setObjSense(-1.0);
+    si.messageHandler()->setLogLevel(0);
+    CglKnapsackCover generator;
+    OsiCuts expected;
+    generator.generatePreRootCuts(si, expected);
+    check(expected.sizeRowCuts() == (withCuts ? 2 : 0), "fixture generates expected cuts");
+    CbcSolver solver(si);
+    solver.initialize();
+    solver.parameters()[CbcParam::COEFSTRENGTHENING]->setVal("off");
+    solver.parameters()[CbcParam::ROWREDUCTIONS]->setVal("off");
+    if (testCase == 2 || testCase == 4)
+      solver.parameters()[CbcParam::PREROOTKNAPSACKCUTS]->setVal("on");
+    else if (testCase == 3)
+      solver.parameters()[CbcParam::PREROOTKNAPSACKCUTS]->setVal("off");
+    if (testCase == 4)
+      solver.model()->setMaximumSeconds(0.0);
+    counts = RowAddCounts();
+    check(solver.preRootLPStrenghtening(nullptr, true), "pre-root processing succeeds");
+    check(counts.single == 0 && counts.batches == (shouldAdd ? 1 : 0)
+        && counts.batchRows == (shouldAdd ? expected.sizeRowCuts() : 0),
+      "cover cuts are inserted in one batch, or no batch if empty");
+    const OsiSolverInterface *result = solver.model()->solver();
+    const int added = shouldAdd ? expected.sizeRowCuts() : 0;
+    check(result->getNumRows() == 2 + added, "expected cover cuts are inserted");
+    if (shouldAdd && result->getNumRows() == 2 + added) {
+      const CoinPackedMatrix *rows = result->getMatrixByRow();
+      for (int i = 0; i < expected.sizeRowCuts(); ++i) {
+        const OsiRowCut &cut = expected.rowCut(i);
+        const int row = 2 + i;
+        check(rows->getVector(row) == cut.row()
+            && result->getRowLower()[row] == cut.lb()
+            && result->getRowUpper()[row] == cut.ub(),
+          "inserted cut preserves coefficients, bounds, and order");
+      }
+    }
+  }
+}
+
 /* The keywords of -rens, -dins and -rins that select more than a pass.
  * Rens 'djbefore', in the tree, and 'dj', in the -doHeuristic pass, used to
  * give plain RENS the node count -1 (2.10's table). smallBranchAndBound()
@@ -427,6 +519,7 @@ int main(int argc, char **argv)
   testLegacyNodeOrdering();
   testLegacyDiveSchedule();
   testDirectionalFewest();
+  testPreRootBatch();
   testUnboundedLp();
   testHeuristicKeywords();
   if (g_failures) {

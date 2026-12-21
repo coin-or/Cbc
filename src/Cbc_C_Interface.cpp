@@ -1719,7 +1719,7 @@ static int Cbc_storeParameter(Cbc_Model *model, const char *name, const char *va
     if (code == CbcParam::REOPTMETHOD)
       model->reopt_method = static_cast< ReoptMethod >(parameter.modeVal());
     else if (code == CbcParam::REOPTPRESOLVE)
-      model->reopt_presolve = parameter.modeVal() - 1;
+      model->reopt_presolve = parameter.modeVal() - CbcParameters::ReoptPresolveOff;
     else
       model->reopt_pert_value = parameter.intVal();
     break;

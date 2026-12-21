@@ -55,12 +55,12 @@ public:
    *               Bellman-Ford shortest-path relaxation on a graph with a
    *               positive-weight cycle: some bound keeps improving forever
    *               without ever reaching a two-sided (LB > UB) contradiction,
-   *               since the opposite bound legitimately stays infinite. This
-   *               is a genuine infeasibility certificate, not slow
-   *               convergence, so a divergence detector tracks the total
+   *               since the opposite bound legitimately stays infinite. A
+   *               feasible model can also converge slowly, which is not an
+   *               infeasibility certificate, so a detector tracks the total
    *               per-round tightening magnitude and — if it hasn't decayed
    *               by at least half after a full window of nCols rounds with
-   *               no fixings — declares InfeasibleDetected instead of
+   *               no fixings — stops (NotConverging) instead of
    *               looping indefinitely. See the implementation in run() for
    *               details (roundDeltaHistory / divergenceWindow).
    */
@@ -77,7 +77,8 @@ public:
     ReachedFixpoint, ///< No new fixings in last round
     HitMaxRounds, ///< Reached the maxRounds limit
     HitTimeLimit, ///< Ran out of time budget
-    InfeasibleDetected ///< Proved infeasible
+    InfeasibleDetected, ///< Proved infeasible
+    NotConverging ///< Tightening is not decaying (bounds are valid)
   };
 
   CbcBoundPropagation();

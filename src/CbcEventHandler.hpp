@@ -116,8 +116,9 @@ public:
         concurrently, when the incumbent improves, when the global dual bound
         improves significantly (see -progressMinChange), and as a heartbeat
         (source "tick") when neither has happened for about a second. It is
-        informational: the action returned is ignored. Read the snapshot with
-        model->progressInfo(). */
+        Return stop to request cancellation; other actions are ignored. Read
+        the snapshot with model->progressInfo(). Standalone SppGrasp also sends
+        progress events, with no dual bound, at cooperative checkpoints. */
     progress
   };
 

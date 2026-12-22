@@ -1698,7 +1698,7 @@ void CbcParameters::addCbcSolverActionParams()
     CoinParam::displayPriorityHigh);
 
   parameters_[CbcParam::STRENGTHENMODEL]->setup(
-    "strengthenModel",
+    "doStrengthening",
     "Apply pre-root strengthening without solving an LP",
     "Applies the enabled bound propagation, clique strengthening, coefficient "
     "strengthening, pre-root knapsack cuts and row reductions in place. "
@@ -1709,7 +1709,7 @@ void CbcParameters::addCbcSolverActionParams()
     CoinParam::displayPriorityHigh);
 
   parameters_[CbcParam::RUNSPPGRASP]->setup(
-    "runSppGrasp",
+    "doSppGrasp",
     "Run SppGrasp without solving an LP",
     "Runs SppGrasp on the current model and keeps any validated improving "
     "integer solution as an incumbent for a later solve. This does not prove "
@@ -3787,7 +3787,7 @@ void CbcParameters::addCbcSolverIntParams()
     "sppGraspIterations",
     "Maximum LNS iterations per standalone SppGrasp restart",
     0, COIN_INT_MAX,
-    "Limits the standalone runSppGrasp action. Each restart can perform at "
+    "Limits the standalone doSppGrasp action. Each restart can perform at "
     "most this many LNS iterations; the work, no-improvement and time limits "
     "can stop it earlier.",
     CoinParam::displayPriorityLow);

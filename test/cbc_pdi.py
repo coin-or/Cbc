@@ -39,7 +39,9 @@ pre-search incumbents and its common-origin final timestamp. For runs with
 multiple CBC threads, `auto` uses the timestamped log because worker clones
 may omit tree events from the CSV; the output `events` column labels that
 different, approximate source. Do not pool those sources as if their clocks
-were identical.
+were identical. Standalone SppGrasp CSVs identify themselves and are used
+even with multiple threads; they have no dual bound or optimality proof, so
+the primal integral against BKS is more informative than PDI for these runs.
 
 Examples
   cbc_pdi.py run --out /tmp/base --sec 60 'bpc_*' 'cvrp_*'
@@ -241,8 +243,10 @@ def apply_progress_csv(ev, path):
     """Replace log events by progress CSV times, including the global final clock."""
     prim, bnb = [], []
     final_event = None
+    standalone = False
     with open(path) as f:
         for r in csv.DictReader(f):
+            standalone |= r["source"] == "SppGraspStart"
             t, p, d = float(r["time"]), float(r["primal"]), float(r["dual"])
             pv = p if p < 1e49 else None
             dv = d if d > -1e49 else None
@@ -257,6 +261,8 @@ def apply_progress_csv(ev, path):
         return ev
     ev["prim"], ev["bnb"], ev["root_lp"], ev["cuts"] = prim, bnb, None, []
     ev["event_source"] = "progressCsv"
+    if standalone and not ev["final"].get("kind"):
+        ev["final"]["kind"] = "Stopped"
     t, primal, dual = final_event
     ev["final"]["time"] = t
     ev["final"]["obj"] = primal
@@ -541,7 +547,12 @@ def run_events(path, pcsv, mode):
     ev = parse_log(path)
     have = os.path.exists(pcsv) and os.path.getsize(pcsv) > 0
     threads = log_threads(path)
-    if mode == "csv" or (mode == "auto" and have and threads <= 1):
+    standalone = False
+    if mode == "auto" and have and threads > 1:
+        with open(pcsv, newline="") as stream:
+            standalone = any(row.get("source") == "SppGraspStart"
+                             for row in csv.DictReader(stream))
+    if mode == "csv" or (mode == "auto" and have and (threads <= 1 or standalone)):
         if have:
             ev = apply_progress_csv(ev, pcsv)
         else:
@@ -894,7 +905,7 @@ def main():
     z.add_argument("--sec", type=float, help="override the time horizon T (use the same value for every "
                    "experiment you compare; shorter runs hold their last gap, longer ones are truncated)")
     z.add_argument("--events", choices=("auto", "csv", "log"), default="auto",
-                   help="event source: auto = *.progress.csv unless the run used -threads N>0 (then the log)")
+                   help="event source: auto uses standalone SppGrasp CSVs, otherwise parallel runs use the log")
     z.set_defaults(fn=cmd_analyze)
 
     c = sub.add_parser("compare", help="rank experiments (pdi.tsv files)")

@@ -18,7 +18,11 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace {
 
@@ -123,9 +127,17 @@ int checkStandaloneSppGrasp()
     Cbc_setParameter(model, "coefStrengthening", "off");
     Cbc_setParameter(model, "rowReductions", reduce ? "on" : "off");
     Cbc_setParameter(model, "sppGraspIterations", "0");
-    failures += check(Cbc_strengthenModel(model) == 0, "C API strengthening succeeds");
+    int rowMap[] = { -2, -2, -2 };
+    failures += check(Cbc_strengthenModelWithRowMapping(model, rowMap, 2) == -1
+        && Cbc_getNumRows(model) == 3,
+      "too-small row map leaves the model unchanged");
+    failures += check(Cbc_strengthenModelWithRowMapping(model, rowMap, 3) == 0,
+      "C API strengthening succeeds");
     failures += check(Cbc_getNumRows(model) == (reduce ? 2 : 3),
       "C API strengthening honors rowReductions");
+    failures += check(rowMap[0] == 0 && rowMap[1] == 1
+        && rowMap[2] == (reduce ? -1 : 2),
+      "C API row map identifies surviving and deleted rows");
     failures += check(Cbc_runSppGrasp(model) == 1, "C API SppGrasp finds an incumbent");
     const double *x = Cbc_bestSolution(model);
     failures += check(x && fabs(x[0] + x[2] - 1) < 1e-8
@@ -144,6 +156,82 @@ int checkStandaloneSppGrasp()
       "subsequent C API MIP solve retains or improves the incumbent");
     Cbc_deleteModel(model);
   }
+  for (int mode = 0; mode < 4; ++mode) {
+    const bool dense = (mode & 1) != 0;
+    Cbc_Model *model = Cbc_newModel();
+    Cbc_setLogLevel(model, 0);
+    Cbc_addCol(model, "x", 0, 1, 2, 1, 0, NULL, NULL);
+    Cbc_addCol(model, "y", 0, 1, 3, 1, 0, NULL, NULL);
+    Cbc_addCol(model, "z", 0, 1, 1, 1, 0, NULL, NULL);
+    int first[] = { 0, 2 }, second[] = { 1, 2 };
+    double values[] = { 1, 1 };
+    Cbc_addRow(model, "r0", 2, first, values, 'E', 1);
+    Cbc_addRow(model, "r1", 2, second, values, 'E', 1);
+    const double initial[] = { 0, 0, 1 };
+    if (dense) {
+      Cbc_setInitialSolution(model, initial);
+    } else {
+      int column = 2;
+      double value = 1;
+      Cbc_setMIPStartI(model, 1, &column, &value);
+    }
+    Cbc_setMaximumSeconds(model, mode < 2 ? 0 : 5);
+    Cbc_setParameter(model, "sppGraspIterations", "0");
+#ifdef CBC_THREAD
+    Cbc_setParameter(model, "threads", mode == 3 ? "3" : "0");
+#endif
+    failures += check(Cbc_runSppGrasp(model) == 0 && Cbc_bestSolution(model)
+        && fabs(Cbc_getObjValue(model) - 1) < 1e-8,
+      dense ? "dense initial solution is retained without an LP"
+            : "sparse MIP start is retained without an LP");
+    if (mode >= 2) {
+      Cbc_solve(model);
+      failures += check(Cbc_bestSolution(model) && fabs(Cbc_getObjValue(model) - 1) < 1e-8,
+        "subsequent solve retains an optimal supplied start");
+    }
+    Cbc_deleteModel(model);
+  }
+#ifndef _WIN32
+  {
+    char path[] = "/tmp/cbc-standalone-options-XXXXXX";
+    const int fd = mkstemp(path);
+    FILE *options = fd < 0 ? NULL : fdopen(fd, "w");
+    failures += check(options != NULL, "create standalone options file");
+    if (options) {
+      fputs("rowReductions off\nseconds 0\nsolve\n", options);
+      fclose(options);
+      const char *old = getenv("COIN_CBC_OPTIONS");
+      const bool hadOld = old != NULL;
+      const std::string oldValue = old ? old : "";
+      setenv("COIN_CBC_OPTIONS", path, 1);
+      Cbc_Model *model = Cbc_newModel();
+      Cbc_setLogLevel(model, 0);
+      Cbc_addCol(model, "x", 0, 1, 1, 1, 0, NULL, NULL);
+      int column = 0;
+      double value = 1;
+      Cbc_addRow(model, "r0", 1, &column, &value, 'E', 1);
+      Cbc_addRow(model, "r1", 1, &column, &value, 'E', 1);
+      Cbc_setParameter(model, "boundPropLevel", "off");
+      Cbc_setParameter(model, "singletonBounds", "off");
+      Cbc_setParameter(model, "clqstrengthen", "off");
+      Cbc_setParameter(model, "coefStrengthening", "off");
+      Cbc_setParameter(model, "rowReductions", "on");
+      failures += check(Cbc_strengthenModel(model) == 0 && Cbc_getNumRows(model) == 2,
+        "options file overrides named standalone settings");
+      failures += check(Cbc_runSppGrasp(model) == 0 && !Cbc_isProvenOptimal(model),
+        "options file time limit applies without executing its solve action");
+      Cbc_deleteModel(model);
+      if (hadOld)
+        setenv("COIN_CBC_OPTIONS", oldValue.c_str(), 1);
+      else
+        unsetenv("COIN_CBC_OPTIONS");
+      remove(path);
+    } else if (fd >= 0) {
+      close(fd);
+      remove(path);
+    }
+  }
+#endif
   Cbc_Model *limited = Cbc_newModel();
   Cbc_setLogLevel(limited, 0);
   Cbc_addCol(limited, "x", 0, 1, 1, 1, 0, NULL, NULL);
@@ -212,8 +300,40 @@ int checkStandaloneSppGrasp()
 
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
+  if (argc == 7 && std::string(argv[1]) == "--seed-test") {
+    Cbc_Model *model = Cbc_newModel();
+    Cbc_setLogLevel(model, 0);
+    if (Cbc_readMps(model, argv[2])) {
+      Cbc_deleteModel(model);
+      return 1;
+    }
+    const std::string mode(argv[5]);
+    if (mode == "typed" || mode == "clone")
+      Cbc_setIntParam(model, INT_PARAM_RANDOM_SEED, std::atoi(argv[3]));
+    else if (mode == "override") {
+      Cbc_setIntParam(model, INT_PARAM_RANDOM_SEED, 2);
+      Cbc_setParameter(model, "randomCbcSeed", argv[3]);
+    } else
+      Cbc_setParameter(model, "randomCbcSeed", argv[3]);
+    if (std::string(argv[6]) == "threaded")
+      Cbc_setParameter(model, "threads", argv[4]);
+    Cbc_setParameter(model, "sppGraspThreads", argv[4]);
+    Cbc_setParameter(model, "sppGraspIterations", "4");
+    Cbc_setParameter(model, "sppGraspWork", "1");
+    Cbc_setParameter(model, "sppGraspTime", "30");
+    if (mode == "clone") {
+      Cbc_Model *copy = Cbc_clone(model);
+      Cbc_deleteModel(model);
+      model = copy;
+    }
+    const int status = Cbc_runSppGrasp(model);
+    if (status == 1 && Cbc_bestSolution(model))
+      printf("seed-objective %.17g\n", Cbc_getObjValue(model));
+    Cbc_deleteModel(model);
+    return status == 1 ? 0 : 1;
+  }
   int failures = 0;
   failures += checkEmptyModel();
   failures += checkRoundTrip();

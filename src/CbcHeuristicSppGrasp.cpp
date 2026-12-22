@@ -1396,6 +1396,13 @@ double CbcSppGrasp::localSearch(std::vector< char > &solution, int level,
 double CbcSppGrasp::run(const Config &config, const RunParams &params,
   std::vector< char > &best, RunStats *stats, const std::vector< char > *initial)
 {
+  return run(config, params, best, stats, initial, NULL);
+}
+
+double CbcSppGrasp::run(const Config &config, const RunParams &params,
+  std::vector< char > &best, RunStats *stats, const std::vector< char > *initial,
+  Observer *observer)
+{
   const double start = CoinGetTimeOfDay();
   const double startWork = work_;
   const int n = numberColumns_;
@@ -1413,6 +1420,7 @@ double CbcSppGrasp::run(const Config &config, const RunParams &params,
   int penaltyRound = 0;
   std::vector< char > current, trial;
   double currentValue = COIN_DBL_MAX;
+  bool cancelled = false;
   auto elapsed = [&]() { return CoinGetTimeOfDay() - start; };
   auto addProgress = [&](int kind, double value, int artificialUsed) {
     ProgressEvent event = { st.lnsIterations, kind, penaltyRound, artificialUsed,
@@ -1432,6 +1440,8 @@ double CbcSppGrasp::run(const Config &config, const RunParams &params,
         realBestWork = work_ - startWork;
         Improvement imp = { st.lnsIterations, value, st.timeToBest, work_ - startWork };
         st.improvements.push_back(imp);
+        if (observer && !observer->candidate(*this, sol))
+          cancelled = true;
       }
     }
     if (artificial && value < realBestValue - 1.0e-7 && !numberArtificialUsed(sol)) {
@@ -1442,6 +1452,8 @@ double CbcSppGrasp::run(const Config &config, const RunParams &params,
       addProgress(2, value, 0);
       Improvement imp = { st.lnsIterations, value, st.timeToBest, work_ - startWork };
       st.improvements.push_back(imp);
+      if (observer && !observer->candidate(*this, sol))
+        cancelled = true;
     }
   };
   if (artificial && bestValue != COIN_DBL_MAX && !numberArtificialUsed(best)) {
@@ -1451,6 +1463,9 @@ double CbcSppGrasp::run(const Config &config, const RunParams &params,
   } else if (!artificial && bestValue != COIN_DBL_MAX) {
     realBestWork = work_ - startWork;
   }
+  if (observer && bestValue != COIN_DBL_MAX && !numberArtificialUsed(best)
+    && !observer->candidate(*this, best))
+    cancelled = true;
   double penaltyScale = 1.0;
   auto finish = [&]() {
     st.time = elapsed();
@@ -1471,6 +1486,12 @@ double CbcSppGrasp::run(const Config &config, const RunParams &params,
   };
   // GRASP: first construction deterministic
   for (int it = 0; it < params.graspIterations; it++) {
+    if (cancelled)
+      break;
+    if (observer && !observer->poll()) {
+      cancelled = true;
+      break;
+    }
     if (it && elapsed() > params.timeLimit)
       break;
     Config c = config;
@@ -1478,6 +1499,8 @@ double CbcSppGrasp::run(const Config &config, const RunParams &params,
       c.colAlpha = 0.0;
       c.rowAlpha = 0.0;
     }
+    if (cancelled)
+      return finish();
     double value = construct(c, trial);
     st.graspIterations++;
     if (!it)
@@ -1533,6 +1556,8 @@ double CbcSppGrasp::run(const Config &config, const RunParams &params,
   // without a real solution; maxWork then limits the total work
   const bool roundBudget = params.artificialRoundWork > 0.0;
   for (int it = 0; it < params.lnsIterations; it++) {
+    if (cancelled || (observer && !(it & 63) && !observer->poll()))
+      break;
     const bool totalWorkStop = params.totalWorkLimit > 0.0
       && work_ - startWork >= params.totalWorkLimit;
     const bool stop = (params.maxNoImprove > 0 && noImprove >= params.maxNoImprove)
@@ -1746,6 +1771,7 @@ CbcHeuristicSppGrasp::CbcHeuristicSppGrasp()
   , artificialFactor_(0.0)
   , minimumNativeCoverage_(0.0)
   , rootThreadLimit_(1)
+  , standaloneSeed_(0)
   , numberCalls_(0)
 {
   setHeuristicName("SppGrasp");
@@ -1761,6 +1787,7 @@ CbcHeuristicSppGrasp::CbcHeuristicSppGrasp(CbcModel &model)
   , artificialFactor_(0.0)
   , minimumNativeCoverage_(0.0)
   , rootThreadLimit_(1)
+  , standaloneSeed_(0)
   , numberCalls_(0)
 {
   setHeuristicName("SppGrasp");
@@ -1778,6 +1805,7 @@ CbcHeuristicSppGrasp::CbcHeuristicSppGrasp(const CbcHeuristicSppGrasp &rhs)
   , artificialFactor_(rhs.artificialFactor_)
   , minimumNativeCoverage_(rhs.minimumNativeCoverage_)
   , rootThreadLimit_(rhs.rootThreadLimit_)
+  , standaloneSeed_(rhs.standaloneSeed_)
   , coverageTuningProfile_(rhs.coverageTuningProfile_)
   , coverageTuningStage_(rhs.coverageTuningStage_)
   , coverageTuningValues_(rhs.coverageTuningValues_)
@@ -1804,6 +1832,7 @@ CbcHeuristicSppGrasp &CbcHeuristicSppGrasp::operator=(const CbcHeuristicSppGrasp
     artificialFactor_ = rhs.artificialFactor_;
     minimumNativeCoverage_ = rhs.minimumNativeCoverage_;
     rootThreadLimit_ = rhs.rootThreadLimit_;
+    standaloneSeed_ = rhs.standaloneSeed_;
     coverageTuningProfile_ = rhs.coverageTuningProfile_;
     coverageTuningStage_ = rhs.coverageTuningStage_;
     coverageTuningValues_ = rhs.coverageTuningValues_;
@@ -1989,6 +2018,12 @@ int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution, 
 int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution,
   bool standalone, int availableThreads)
 {
+  return solution(objectiveValue, newSolution, standalone, availableThreads, NULL);
+}
+
+int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution,
+  bool standalone, int availableThreads, CbcSppGrasp::Observer *observer)
+{
   std::vector< double > pumpGuide;
   pumpGuide.swap(pumpFractionalGuide_);
   std::vector< double > rootLpSnapshot;
@@ -2153,8 +2188,13 @@ int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution,
         << line << CoinMessageEol;
     }
   }
-  const unsigned int seed = 1234567u + 7919u * numberCalls_
+  unsigned int seed = 1234567u + 7919u * numberCalls_
     + static_cast< unsigned int >(model_->getNodeCount());
+  if (standaloneSeed_) {
+    seed += standaloneSeed_ - 42u;
+    if (!seed)
+      seed = 1;
+  }
   grasp.setSeed(seed);
   const int n = grasp.numberOriginalColumns();
   if (model_->getMaximumSeconds() < 1.0e10)
@@ -2202,7 +2242,7 @@ int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution,
     // No worker reads or updates CBC model/solver state.
     auto runRestart = [&](CbcSppGrasp &engine) {
       RestartResult result;
-      result.value = engine.run(config, params, result.solution, &result.stats, initial);
+      result.value = engine.run(config, params, result.solution, &result.stats, initial, observer);
       result.feasible = std::isfinite(result.value) && result.value != COIN_DBL_MAX
         && !engine.numberArtificialUsed(result.solution);
       return result;
@@ -2212,7 +2252,14 @@ int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution,
     workers.reserve(restarts - 1);
     for (int i = 1; i < restarts; ++i) {
       CbcSppGrasp &engine = engines[i - 1];
-      engine.setSeed(seed + 2654435761u * i);
+      unsigned int restartSeed = seed + 2654435761u * static_cast< unsigned int >(i);
+      if (standaloneSeed_ && !restartSeed) {
+        // Zero aliases one in CbcSppGrasp; use the next unused stream instead.
+        restartSeed = seed + 2654435761u * static_cast< unsigned int >(restarts);
+        if (!restartSeed)
+          restartSeed += 2654435761u;
+      }
+      engine.setSeed(restartSeed);
       workers.push_back(std::async(std::launch::async, runRestart, std::ref(engine)));
     }
     RestartResult winner = runRestart(grasp);
@@ -2242,7 +2289,7 @@ int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution,
 #else
   (void)availableThreads;
 #endif
-    bestValue = grasp.run(config, params, best, &stats, initial);
+    bestValue = grasp.run(config, params, best, &stats, initial, observer);
   if (model_->messageHandler()->logLevel() > 1) {
     std::ostringstream message;
     message << (coverageTuningProfile_.empty() ? "SppGrasp run result: stage " : "SppGrasp coverage tuning result: stage ")

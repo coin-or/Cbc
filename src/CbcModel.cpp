@@ -7278,6 +7278,13 @@ CbcModel::CbcModel(const CbcModel &rhs, bool cloneHandler)
   mipStart_ = rhs.mipStart_;
   progressClockOrigin_ = rhs.progressClockOrigin_;
   progressClockOriginSet_ = rhs.progressClockOriginSet_;
+  standaloneProgress_ = rhs.standaloneProgress_;
+  standalonePreparation_ = rhs.standalonePreparation_;
+  standaloneProgressConsumed_ = rhs.standaloneProgressConsumed_;
+  standaloneProgressElapsed_ = rhs.standaloneProgressElapsed_;
+  standaloneProgressModel_ = rhs.standaloneProgressModel_;
+  if (standaloneProgress_)
+    progressLastPrimal_ = rhs.progressLastPrimal_;
   preSearchProgress_ = rhs.preSearchProgress_;
   solverCharacteristics_ = nullptr;
   if (rhs.emptyWarmStart_)
@@ -7833,6 +7840,13 @@ CbcModel &CbcModel::operator=(const CbcModel &rhs)
     mipStart_ = rhs.mipStart_;
     progressClockOrigin_ = rhs.progressClockOrigin_;
     progressClockOriginSet_ = rhs.progressClockOriginSet_;
+    standaloneProgress_ = rhs.standaloneProgress_;
+    standalonePreparation_ = rhs.standalonePreparation_;
+    standaloneProgressConsumed_ = rhs.standaloneProgressConsumed_;
+    standaloneProgressElapsed_ = rhs.standaloneProgressElapsed_;
+    standaloneProgressModel_ = rhs.standaloneProgressModel_;
+    if (standaloneProgress_)
+      progressLastPrimal_ = rhs.progressLastPrimal_;
     preSearchProgress_ = rhs.preSearchProgress_;
     delete[] addedCuts_;
     delete[] walkback_;
@@ -17377,8 +17391,167 @@ double CbcModel::getProgressElapsedSeconds() const
   return std::max(0.0, now - progressClockOrigin_);
 }
 
+bool CbcModel::notifyStandaloneProgress(const CbcProgressInfo &info)
+{
+  progressInfo_ = info;
+  return eventHandler_ && eventHandler_->event(CbcEventHandler::progress) == CbcEventHandler::stop;
+}
+
+void CbcModel::prepareStandaloneProgress()
+{
+  if (!standalonePreparation_ || standaloneProgressElapsed_ != useElapsedTime()) {
+    startProgressClock();
+    standaloneProgressElapsed_ = useElapsedTime();
+  }
+  standaloneProgress_ = true;
+  standalonePreparation_ = true;
+  standaloneProgressConsumed_ = false;
+  progressLastPrimal_ = COIN_DBL_MAX;
+  preSearchProgress_.clear();
+  standaloneProgressModel_.reset();
+}
+
+void CbcModel::finishStandalonePreparation()
+{
+  if (standalonePreparation_)
+    standaloneProgressModel_.reset(solver_->clone());
+}
+
+void CbcModel::beginStandaloneProgress()
+{
+  const bool keepClock = standalonePreparation_ && continueStandaloneProgress();
+  progressCsv_.reset();
+  preSearchProgress_.clear();
+  progressLastPrimal_ = COIN_DBL_MAX;
+  progressDualSeen_ = -COIN_DBL_MAX;
+  progressInfo_ = CbcProgressInfo();
+  if (!keepClock)
+    startProgressClock();
+  standaloneProgress_ = true;
+  standalonePreparation_ = false;
+  standaloneProgressConsumed_ = false;
+  standaloneProgressElapsed_ = useElapsedTime();
+  standaloneProgressModel_.reset(solver_->clone());
+}
+
+bool CbcModel::continueStandaloneProgress()
+{
+  if (!standaloneProgress_)
+    return false;
+  const OsiSolverInterface *old = standaloneProgressModel_.get();
+  bool same = old && standaloneProgressElapsed_ == useElapsedTime()
+    && old->getNumCols() == solver_->getNumCols()
+    && old->getNumRows() == solver_->getNumRows()
+    && old->getObjSense() == solver_->getObjSense();
+  const OsiClpSolverInterface *clp = dynamic_cast< const OsiClpSolverInterface * >(solver_);
+  if (clp && clp->numberSOS())
+    same = false;
+  for (int i = 0; same && i < numberObjects_; ++i)
+    if (!dynamic_cast< const CbcSimpleInteger * >(object_[i]))
+      same = false;
+  for (int i = 0; same && i < numberCutGenerators_; ++i)
+    if (generator_[i]->atSolution())
+      same = false;
+  double oldOffset = 0.0, newOffset = 0.0;
+  if (same) {
+    old->getDblParam(OsiObjOffset, oldOffset);
+    solver_->getDblParam(OsiObjOffset, newOffset);
+    same = oldOffset == newOffset;
+  }
+  for (int j = 0; same && j < solver_->getNumCols(); ++j)
+    same = old->isInteger(j) == solver_->isInteger(j)
+      && old->getColLower()[j] == solver_->getColLower()[j]
+      && old->getColUpper()[j] == solver_->getColUpper()[j]
+      && old->getObjCoefficients()[j] == solver_->getObjCoefficients()[j];
+  for (int i = 0; same && i < solver_->getNumRows(); ++i)
+    same = old->getRowLower()[i] == solver_->getRowLower()[i]
+      && old->getRowUpper()[i] == solver_->getRowUpper()[i];
+  if (same) {
+    const CoinPackedMatrix *a = old->getMatrixByCol(), *b = solver_->getMatrixByCol();
+    for (int j = 0; same && j < solver_->getNumCols(); ++j) {
+      CoinShallowPackedVector av = a->getVector(j), bv = b->getVector(j);
+      same = av.getNumElements() == bv.getNumElements();
+      for (int k = 0; same && k < av.getNumElements(); ++k)
+        same = av.getIndices()[k] == bv.getIndices()[k]
+          && av.getElements()[k] == bv.getElements()[k];
+    }
+  }
+  if (!same) {
+    fprintf(stderr, "Standalone progress history discarded: model or clock changed\n");
+    preSearchProgress_.clear();
+    progressLastPrimal_ = COIN_DBL_MAX;
+    progressDualSeen_ = -COIN_DBL_MAX;
+    progressInfo_ = CbcProgressInfo();
+    standaloneProgress_ = false;
+    standalonePreparation_ = false;
+    standaloneProgressModel_.reset();
+  }
+  return same;
+}
+
+bool CbcModel::takeStandaloneProgress()
+{
+  if (standaloneProgressConsumed_) {
+    standaloneProgress_ = false;
+    standalonePreparation_ = false;
+    standaloneProgressModel_.reset();
+    preSearchProgress_.clear();
+    progressLastPrimal_ = COIN_DBL_MAX;
+    return false;
+  }
+  const bool hadStandalone = standaloneProgress_ && !standalonePreparation_;
+  if (!continueStandaloneProgress()) {
+    if (hadStandalone) {
+      standaloneProgress_ = true;
+      standaloneProgressConsumed_ = true;
+    }
+    return false;
+  }
+  standaloneProgressConsumed_ = true;
+  progressInfo_ = CbcProgressInfo();
+  progressDualSeen_ = -COIN_DBL_MAX;
+  return true;
+}
+
+CbcStandaloneProgressHistory CbcModel::standaloneProgressHistory() const
+{
+  CbcStandaloneProgressHistory result;
+  result.clockOrigin = progressClockOrigin_;
+  result.useElapsed = useElapsedTime();
+  result.preparation = standalonePreparation_;
+  result.model = standaloneProgressModel_;
+  for (const PendingProgressIncumbent &event : preSearchProgress_)
+    result.incumbents.push_back(std::make_pair(event.seconds, event.objective));
+  return result;
+}
+
+void CbcModel::restoreStandaloneProgress(const CbcStandaloneProgressHistory &history)
+{
+  preSearchProgress_.clear();
+  progressLastPrimal_ = COIN_DBL_MAX;
+  for (const auto &event : history.incumbents) {
+    preSearchProgress_.push_back({ event.first, event.second, "SppGrasp" });
+    progressLastPrimal_ = std::min(progressLastPrimal_, event.second);
+  }
+  progressClockOrigin_ = history.clockOrigin;
+  progressClockOriginSet_ = true;
+  standaloneProgress_ = true;
+  standalonePreparation_ = history.preparation;
+  standaloneProgressConsumed_ = false;
+  standaloneProgressElapsed_ = history.useElapsed;
+  standaloneProgressModel_ = history.model;
+}
+
 void CbcModel::recordPreSearchIncumbent(double objective, const char *source)
 {
+  recordPreSearchIncumbent(objective, source, false);
+}
+
+void CbcModel::recordPreSearchIncumbent(double objective, const char *source,
+  bool originalSense)
+{
+  if (originalSense && standaloneProgress_ && !modelFlipped() && solver_->getObjSense() < 0.0)
+    objective = -objective;
   if (!std::isfinite(objective) || fabs(objective) >= 1.0e30 || !source)
     return;
   if (!progressClockOriginSet_)
@@ -17391,7 +17564,7 @@ void CbcModel::recordPreSearchIncumbent(double objective, const char *source)
     // The CSV may already be open when an early heuristic accepts a solution.
     // Record it without invoking progress callbacks before branchAndBound.
     fprintf(progressCsv_.get(), "%.9f,%.10g,-1e+50,%s,0\n", seconds,
-      trueObjValue(objective), source);
+      progressTrueObjValue(objective), source);
     fflush(progressCsv_.get());
     progressLastNotify_ = seconds;
   } else {
@@ -23129,8 +23302,11 @@ void CbcModel::setProgressCsv(const std::string &fileName, double minRelChange, 
   if (!progressClockOriginSet_)
     startProgressClock();
   FILE *fp = fopen(fileName.c_str(), "w");
-  if (!fp)
+  if (!fp) {
+    if (standaloneProgress_)
+      fprintf(stderr, "Cannot reopen progress CSV '%s'\n", fileName.c_str());
     return;
+  }
   fprintf(fp, "time,primal,dual,source,nodes\n");
   progressCsv_.reset(fp, fclose);
   progressInfo_ = CbcProgressInfo();
@@ -23141,7 +23317,7 @@ void CbcModel::setProgressCsv(const std::string &fileName, double minRelChange, 
   // firing semantics.
   for (const PendingProgressIncumbent &event : preSearchProgress_) {
     fprintf(fp, "%.9f,%.10g,-1e+50,%s,0\n", event.seconds,
-      trueObjValue(event.objective), event.source.c_str());
+      progressTrueObjValue(event.objective), event.source.c_str());
     progressLastNotify_ = event.seconds;
   }
   preSearchProgress_.clear();
@@ -23159,14 +23335,21 @@ void CbcModel::shareProgressCsv(CbcModel &owner)
 
 // Caller holds *progressMutex_ (when there is one). Delivery is serialised and
 // always goes through the base model, so handlers need not be thread safe.
+double CbcModel::progressTrueObjValue(double value) const
+{
+  if (standaloneProgress_ && !modelFlipped() && solver_->getObjSense() < 0.0)
+    return -value;
+  return trueObjValue(value);
+}
+
 void CbcModel::publishProgress(const char *source, CbcProgressInfo::Kind kind, bool writeRow,
   bool notifyHandler)
 {
   CbcModel *owner = progressOwner_ ? progressOwner_ : this;
   CbcProgressInfo &info = owner->progressInfo_;
   info.seconds = owner->getProgressElapsedSeconds();
-  info.primal = owner->progressLastPrimal_ < 1.0e30 ? trueObjValue(owner->progressLastPrimal_) : 1.0e50;
-  info.dual = owner->progressDualSeen_ > -1.0e30 ? trueObjValue(owner->progressDualSeen_) : -1.0e50;
+  info.primal = owner->progressLastPrimal_ < 1.0e30 ? progressTrueObjValue(owner->progressLastPrimal_) : 1.0e50;
+  info.dual = owner->progressDualSeen_ > -1.0e30 ? progressTrueObjValue(owner->progressDualSeen_) : -1.0e50;
   info.nodes = owner->numberNodes_ + owner->numberExtraNodes_;
   info.source = source;
   info.kind = kind;
@@ -23206,7 +23389,7 @@ void CbcModel::writeProgressCsv(const char *source)
 
 void CbcModel::finishPreSearchProgress()
 {
-  if (!progressCsv_ || parentModel_
+  if ((!progressCsv_ && !eventHandler_) || parentModel_
     || progressInfo_.kind == CbcProgressInfo::final)
     return;
   progressLastPrimal_ = std::min(progressLastPrimal_, bestObjective_);
@@ -23215,7 +23398,9 @@ void CbcModel::finishPreSearchProgress()
   else if (bestPossibleObjective_ > -1.0e30 && bestPossibleObjective_ < 1.0e30)
     progressDualSeen_ = std::max(progressDualSeen_,
       std::min(bestPossibleObjective_, bestObjective_));
-  publishProgress("final", CbcProgressInfo::final, true, false);
+  if (eventHandler_)
+    eventHandler_->setModel(this);
+  publishProgress("final", CbcProgressInfo::final, true, eventHandler_ != nullptr);
 }
 
 void CbcModel::reportDualBound(double minObjValue, const char *source)

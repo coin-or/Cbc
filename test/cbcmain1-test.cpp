@@ -41,6 +41,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -439,6 +440,35 @@ void testPreRootBatch()
   }
 }
 
+class StandaloneProgressProbe : public CbcEventHandler {
+public:
+  struct State {
+    int incumbents = 0, finals = 0;
+    double primal = 1.0e50;
+    bool cancel = true;
+  };
+  explicit StandaloneProgressProbe(State &state) : state_(state) {}
+  CbcEventHandler *clone() const { return new StandaloneProgressProbe(*this); }
+  CbcAction event(CbcEvent event)
+  {
+    if (event == progress) {
+      const CbcProgressInfo &info = model_->progressInfo();
+      if (info.kind == CbcProgressInfo::incumbent) {
+        ++state_.incumbents;
+        state_.primal = info.primal;
+        return state_.cancel ? stop : noAction;
+      }
+      if (info.kind == CbcProgressInfo::final) {
+        ++state_.finals;
+        state_.primal = info.primal;
+      }
+    }
+    return noAction;
+  }
+private:
+  State &state_;
+};
+
 void testStandaloneSppGrasp()
 {
   CoinPackedMatrix matrix(false, 0, 0);
@@ -454,6 +484,38 @@ void testStandaloneSppGrasp()
   si.loadProblem(matrix, lower, upper, cost, rhs, rhs);
   for (int j = 0; j < 3; ++j)
     si.setInteger(j);
+  for (double sense : { 1.0, -1.0 }) {
+    si.setObjSense(sense);
+    CbcSolver monitored(si);
+    monitored.initialize();
+    monitored.model()->messageHandler()->setLogLevel(0);
+    StandaloneProgressProbe::State state;
+    StandaloneProgressProbe probe(state);
+    monitored.model()->passInEventHandler(&probe);
+    monitored.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+    check(monitored.runSppGrasp() == 1 && monitored.hasSolution(),
+      "C++ progress callback cancellation retains the incumbent");
+    check(state.incumbents == 1 && state.finals == 1
+        && fabs(state.primal - monitored.objectiveValue()) < 1e-8
+        && monitored.model()->secondaryStatus() == 5,
+      "C++ standalone progress reports the saved result and user stop");
+    if (monitored.hasSolution()) {
+      for (int j = 0; j < monitored.numCols(); ++j) {
+        if (monitored.bestSolution()[j] == 0.0) {
+          monitored.model()->solver()->setColUpper(j, 0.0);
+          break;
+        }
+      }
+      state.cancel = false;
+      state.incumbents = state.finals = 0;
+      std::deque< std::string > commands = { "-log=0", "-sec=0", "-solve", "-quit" };
+      monitored.run(commands);
+      check(state.finals == 1 && monitored.hasSolution()
+          && fabs(state.primal - monitored.objectiveValue()) < 1e-8,
+        "edited model discards old history but reports its own final callback");
+    }
+  }
+  si.setObjSense(1.0);
   CbcSolver solver(si);
   solver.initialize();
   solver.model()->messageHandler()->setLogLevel(0);
@@ -595,6 +657,30 @@ void testHeuristicKeywords()
 
 int main(int argc, char **argv)
 {
+  if (argc == 7 && std::string(argv[1]) == "--seed-test") {
+    OsiClpSolverInterface si;
+    si.messageHandler()->setLogLevel(0);
+    if (si.readMps(argv[2], ""))
+      return 1;
+    CbcSolver solver(si);
+    solver.initialize();
+    solver.model()->messageHandler()->setLogLevel(0);
+    solver.parameters()[CbcParam::RANDOMSEED]->setVal(std::atoi(argv[3]));
+    if (std::string(argv[6]) == "threaded")
+      solver.parameters()[CbcParam::THREADS]->setVal(std::atoi(argv[4]));
+    solver.parameters()[CbcParam::SPPGRASPTHREADS]->setVal(std::atoi(argv[4]));
+    solver.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(4);
+    solver.parameters()[CbcParam::SPPGRASPWORK]->setVal(1.0);
+    solver.parameters()[CbcParam::SPPGRASPTIME]->setVal(30.0);
+    if (solver.runSppGrasp() != 1 || !solver.hasSolution())
+      return 1;
+    printf("seed-objective %.17g\n", solver.objectiveValue());
+    return 0;
+  }
+  if (argc == 2 && std::string(argv[1]) == "--standalone") {
+    testStandaloneSppGrasp();
+    return g_failures ? 1 : 0;
+  }
   if (argc > 1) {
     printf("Usage: %s\nChecks what CbcMain1() leaves in the caller's CbcModel.\n",
       argv[0]);

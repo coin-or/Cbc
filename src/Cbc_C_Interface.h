@@ -1296,7 +1296,15 @@ typedef struct Cbc_ProgressInfo {
  * stopping rule.
  * Events: every incumbent, every significant dual bound improvement
  * (parameter progressMinChange, default 1e-4), a heartbeat after progressInterval
- * seconds without either (default 1, 0 disables), and a final one. */
+ * seconds without either (default 1, 0 disables), and a final one.
+ * Cbc_runSppGrasp() also emits progress: only validated integer incumbents
+ * are reported, without a dual bound; heartbeat and stop requests are handled
+ * at heuristic checkpoints. During this call, use info->primal for the live
+ * objective: solution queries on model still refer to the previous result.
+ * After the call, Cbc_bestSolution() returns the retained solution. If
+ * progress was enabled before Cbc_strengthenModel(), the clock includes that
+ * preparation; otherwise it starts with Cbc_runSppGrasp(). A later Cbc_solve()
+ * can continue the CSV timeline if the model and clock mode remain unchanged. */
 typedef int(CBC_LINKAGE_CB *cbc_progress_info_callback)(Cbc_Model *model, const Cbc_ProgressInfo *info, void *appData);
 
 /** Registers the search progress callback (NULL removes it). Tune it with
@@ -1438,11 +1446,26 @@ Cbc_propagateBounds(Cbc_Model *model);
 CBCLIB_EXPORT int CBC_LINKAGE
 Cbc_strengthenModel(Cbc_Model *model);
 
+/** As Cbc_strengthenModel(), also writing the index of each original row
+ * after strengthening, or -1 if that row was deleted. rowMap must have room
+ * for at least the number of rows before the call. Added rows have no original
+ * index. The map describes this call only and is invalidated by later model
+ * edits. Returns -1 without modifying the model if the buffer is too small. */
+CBCLIB_EXPORT int CBC_LINKAGE
+Cbc_strengthenModelWithRowMapping(Cbc_Model *model, int *rowMap, int rowMapSize);
+
 /** Run SppGrasp without solving an LP, using the configured sppGrasp
  * parameters and threads. A validated improving integer solution is made
  * available through Cbc_bestSolution() and retained for a later Cbc_solve().
+ * Set randomCbcSeed with Cbc_setParameter() to control restart streams.
+ * If not set, an explicitly set INT_PARAM_RANDOM_SEED is used; otherwise 42.
+ * Seed 0 uses the time of day, and -1 uses the default.
  * Returns 1 if an improving solution was found, 0 if none was found or
  * the model is inapplicable, and -1 for an unsupported model or error.
+ * A sparse MIP start is checked with omitted columns set to zero; an infeasible
+ * or incomplete start is retained for a later solve. A feasible initial
+ * solution or MIP start is retained unless the heuristic improves it.
+ * The next Cbc_solve() skips duplicate original-model SppGrasp passes.
  * Finding a solution does not prove optimality. */
 CBCLIB_EXPORT int CBC_LINKAGE
 Cbc_runSppGrasp(Cbc_Model *model);

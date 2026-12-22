@@ -235,25 +235,135 @@ int runRule(char rule, double limit, const char *threads, double sense = 1.0)
   Cbc_deleteModel(m.model);
   return passed ? 0 : 1;
 }
+
+Cbc_Model *buildSpp()
+{
+  const int rows = 60, columns = 240;
+  Cbc_Model *model = Cbc_newModel();
+  Cbc_setLogLevel(model, 0);
+  for (int j = 0; j < columns; ++j) {
+    std::string name = "x" + std::to_string(j);
+    Cbc_addCol(model, name.c_str(), 0, 1, j < rows ? 100.0 : 30.0 + j % 19,
+      1, 0, nullptr, nullptr);
+  }
+  for (int i = 0; i < rows; ++i) {
+    std::vector< int > indices(1, i);
+    for (int j = rows; j < columns; ++j) {
+      int start = (j * 17) % rows;
+      if ((i - start + rows) % rows < 2 + j % 4)
+        indices.push_back(j);
+    }
+    std::vector< double > values(indices.size(), 1.0);
+    std::string name = "r" + std::to_string(i);
+    Cbc_addRow(model, name.c_str(), static_cast< int >(indices.size()),
+      indices.data(), values.data(), 'E', 1.0);
+  }
+  return model;
+}
+
+int runStandalone(const char *threads, bool stop, double sense = 1.0)
+{
+  Monitor m;
+  m.sense = sense;
+  m.model = buildSpp();
+  Cbc_setObjSense(m.model, sense);
+  m.rule = stop ? 'i' : 0;
+  Cbc_setParameter(m.model, "threads", threads);
+  Cbc_setParameter(m.model, "sppGraspThreads", threads);
+  Cbc_setParameter(m.model, "sppGraspIterations", "2000");
+  Cbc_setParameter(m.model, "sppGraspWork", "5");
+  Cbc_setParameter(m.model, "progressInterval", "0.001");
+  Cbc_setProgressCallback(m.model, callback, &m);
+  Cbc_setParameter(m.model, "boundPropLevel", "off");
+  Cbc_setParameter(m.model, "singletonBounds", "off");
+  Cbc_setParameter(m.model, "clqstrengthen", "off");
+  Cbc_setParameter(m.model, "coefStrengthening", "off");
+  Cbc_setParameter(m.model, "rowReductions", "off");
+  if (Cbc_strengthenModel(m.model) != 0)
+    m.bad("standalone strengthening failed");
+  std::this_thread::sleep_for(std::chrono::milliseconds(30));
+  const int result = Cbc_runSppGrasp(m.model);
+  const double *solution = Cbc_bestSolution(m.model);
+  if (result != 1 || !solution)
+    m.bad("standalone did not retain a solution");
+  if (!m.incumbents || m.finals != 1 || m.afterFinal)
+    m.bad("standalone progress events missing or after final");
+  if (m.bestDual != -1.0e300)
+    m.bad("standalone reported a dual bound");
+  if (!m.finalHasIncumbent || !solution
+    || fabs(m.finalPrimal - Cbc_getObjValue(m.model)) > 1e-6 * (1 + fabs(m.finalPrimal)))
+    m.bad("standalone FINAL differs from the saved solution");
+  if (stop && (!m.stopped || Cbc_status(m.model) != 1 || Cbc_secondaryStatus(m.model) != 5))
+    m.bad("standalone stop status");
+  if (m.lastTime < 0.02)
+    m.bad("standalone clock excluded preceding strengthening");
+  if (!stop) {
+    Monitor search;
+    search.model = m.model;
+    search.sense = sense;
+    Cbc_setProgressCallback(m.model, callback, &search);
+    Cbc_setParameter(m.model, "sec", "0");
+    Cbc_solve(m.model);
+    if (search.finals != 1 || search.lastTime < m.lastTime)
+      m.bad("subsequent C solve did not continue the progress clock");
+    if (search.problems)
+      m.bad("subsequent C solve progress was inconsistent");
+    if (!search.finalHasIncumbent || !Cbc_bestSolution(m.model)
+      || fabs(search.finalPrimal - Cbc_getObjValue(m.model)) > 1e-6 * (1 + fabs(search.finalPrimal)))
+      m.bad("subsequent C solve FINAL differs from its saved solution");
+  }
+  const bool passed = m.problems == 0;
+  printf("  %s: standalone threads=%s stop=%d sense=%.0f events=%d incumbents=%d\n",
+    passed ? "ok" : "FAIL", threads, stop, sense, m.events, m.incumbents);
+  Cbc_deleteModel(m.model);
+  return passed ? 0 : 1;
+}
+
+int standaloneNoSolutionAndCsvError()
+{
+  Monitor m;
+  m.model = build(1.0);
+  Cbc_setProgressCallback(m.model, callback, &m);
+  if (Cbc_runSppGrasp(m.model) != 0 || m.incumbents != 0 || m.finals != 1
+    || m.finalHasIncumbent || Cbc_bestSolution(m.model))
+    m.bad("inapplicable standalone model reported an incumbent");
+  Cbc_deleteModel(m.model);
+  m.model = buildSpp();
+  Cbc_setParameter(m.model, "progressCsv", "cbc-nonexistent-directory/progress.csv");
+  if (Cbc_runSppGrasp(m.model) != -1)
+    m.bad("standalone did not report progress CSV open failure");
+  Cbc_deleteModel(m.model);
+  return m.problems ? 1 : 0;
+}
 } // namespace
 
-int main()
+int main(int argc, char **argv)
 {
   int failed = 0;
-  for (double sense : { 1.0, -1.0 })
+  const bool standaloneOnly = argc == 2 && std::string(argv[1]) == "--standalone";
+  if (!standaloneOnly) {
+    for (double sense : { 1.0, -1.0 })
+      for (const char *threads : { "0", "1", "3" })
+        failed += run(sense, threads);
     for (const char *threads : { "0", "1", "3" })
-      failed += run(sense, threads);
-  for (const char *threads : { "0", "1", "3" })
-    failed += run(1.0, threads, 3);
-  for (const char *threads : { "0", "1", "3" }) {
-    failed += runRule('i', 0, threads);
-    failed += runRule('g', 0.2, threads);
-    failed += runRule('n', 20, threads);
-    failed += runRule('t', 0.05, threads);
-    failed += runRule('r', 0, threads);
-    failed += runRule('c', 0, threads);
+      failed += run(1.0, threads, 3);
+    for (const char *threads : { "0", "1", "3" }) {
+      failed += runRule('i', 0, threads);
+      failed += runRule('g', 0.2, threads);
+      failed += runRule('n', 20, threads);
+      failed += runRule('t', 0.05, threads);
+      failed += runRule('r', 0, threads);
+      failed += runRule('c', 0, threads);
+    }
+    failed += runRule('i', 0, "0", -1.0);
   }
-  failed += runRule('i', 0, "0", -1.0);
+  for (const char *threads : { "1", "3" }) {
+    failed += runStandalone(threads, false);
+    failed += runStandalone(threads, true);
+    failed += runStandalone(threads, false, -1.0);
+    failed += runStandalone(threads, true, -1.0);
+  }
+  failed += standaloneNoSolutionAndCsvError();
   if (failed) {
     printf("progress callback tests FAILED (%d)\n", failed);
     return 1;

@@ -4463,7 +4463,10 @@ int CbcSolver::preprocess(
         }
       }
 #if CBC_USE_PAPILO
+#ifndef CGL_HAS_PAPILO
+      // CglPreProcess.hpp declares it when Cgl was configured with PaPILO
       extern void zapPapilo(int pOptions, CglPreProcess *process);
+#endif
       int pOptions = 0;
       int tune2 = preProcess_;
       // Convert to minimize if papilo

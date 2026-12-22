@@ -37,6 +37,13 @@
 #include "CglTwomir.hpp"
 #include "CglZeroHalf.hpp"
 
+// PaPILO as a presolver (-preprocess papilo and its variants) is in Cgl's
+// CglPreProcess. CGL_HAS_PAPILO, from CglConfig.h, says whether Cgl was
+// built with it.
+#if defined(CGL_HAS_PAPILO) && !defined(CBC_USE_PAPILO)
+#define CBC_USE_PAPILO 1
+#endif
+
 #include "CbcModel.hpp"
 #include "CbcHeuristic.hpp"
 #include "CbcHeuristicDINS.hpp"

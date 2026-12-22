@@ -2437,6 +2437,7 @@ int CbcSolver::runSolveContinuous(int forcedMethod,
   int callBack(CbcModel *currentSolver, int whereFrom), ampl_info *info,
   int &returnCode)
 {
+  standaloneSppAttempted_ = false;
   returnCode = 0;
   OsiClpSolverInterface *clpSolver = getClpSolver(model_.solver());
   ClpSimplex *lpSolver = clpSolver ? clpSolver->getModelPtr() : nullptr;
@@ -3795,6 +3796,8 @@ bool CbcSolver::importModel(std::deque< std::string > &inputQueue,
   OsiClpSolverInterface *clpSolver, ClpSimplex *lpSolver,
   double &time1, double &totalTime, bool implicitImport)
 {
+  standaloneSppAttempted_ = false;
+  standaloneSppColumns_ = -1;
   CbcParameters &parameters = parameters_;
   ClpParameters &clpParameters = parameters.clpParameters();
   std::ostringstream buffer;
@@ -5676,8 +5679,8 @@ int CbcSolver::postprocess(
       // userRowsSolver_ is the user's model before the pre-root steps
       // changed its rows (see run()); check against it when there is one.
       OsiClpSolverInterface *fullModel = originalSolver_ ? originalSolver_
-        : userRowsSolver_ ? userRowsSolver_
-                          : getClpSolver(originalSolver);
+        : userRowsSolver_                                ? userRowsSolver_
+                                                         : getClpSolver(originalSolver);
       // saveSolverFeasible tracks whether saveSolver_'s current solution is
       // already row/bound-feasible for the full original model. It is
       // (re)computed before and, if the repair pass ran, after that pass, so
@@ -5882,12 +5885,14 @@ int CbcSolver::postprocess(
             buffer.str("");
             if (runLp2) {
               buffer << "Postprocessing: the LP with the integer variables fixed "
-                     << (lpOptimal ? "ended optimal"
-                          : lpStopped ? "stopped on the time limit" : "did not end optimal")
+                     << (lpOptimal      ? "ended optimal"
+                            : lpStopped ? "stopped on the time limit"
+                                        : "did not end optimal")
                      << " with a solution violating the problem by " << lpViolation
                      << "; solved again from scratch it "
-                     << (newOptimal ? "ended optimal"
-                          : newStopped ? "stopped on the time limit" : "did not end optimal")
+                     << (newOptimal      ? "ended optimal"
+                            : newStopped ? "stopped on the time limit"
+                                         : "did not end optimal")
                      << ", violation " << newViolation
                      << "; kept " << kept << " solution (violation " << keptViolation
                      << "; before the LP " << postViolation << ")" << std::endl;
@@ -5895,8 +5900,9 @@ int CbcSolver::postprocess(
             } else if (keptViolation > tolerance
               || model_.messageHandler()->logLevel() >= 2) {
               buffer << "Postprocessing: the LP with the integer variables fixed, solved from scratch, "
-                     << (newOptimal ? "ended optimal"
-                          : newStopped ? "stopped on the time limit" : "did not end optimal")
+                     << (newOptimal      ? "ended optimal"
+                            : newStopped ? "stopped on the time limit"
+                                         : "did not end optimal")
                      << ", violation " << newViolation
                      << "; kept " << kept << " solution (violation " << keptViolation
                      << "; before the LP " << postViolation << ")" << std::endl;
@@ -6759,8 +6765,8 @@ int CbcSolver::solveInitialLp(
       double above = value - columnLower[iColumn];
       double below = columnUpper[iColumn] - value;
       // If both large then make larger (but still not much larger)
-      if (above>=1.0e12&&below>=1.0e12)
-	largest = std::max(largest,1.0001e10);
+      if (above >= 1.0e12 && below >= 1.0e12)
+        largest = std::max(largest, 1.0001e10);
       if (above < 1.0e12) {
         largest = std::max(largest, above);
       }
@@ -6823,6 +6829,12 @@ void CbcSolver::writeSolution(int cbcParamCode,
 
   if (!goodModel_) {
     printGeneralWarning(model_, "** Current model not valid\n");
+    return;
+  }
+  if (standaloneSppAttempted_ && !model_.bestSolution()) {
+    if (cbcParamCode != CbcParam::PRINTSOL)
+      parameters_[cbcParamCode]->readValue(inputQueue, fileName, &message);
+    printGeneralWarning(model_, "SppGrasp did not produce an integer solution\n");
     return;
   }
   fp = NULL;
@@ -7093,7 +7105,10 @@ void CbcSolver::writeSolution(int cbcParamCode,
       // (9 = time limit) to CBC secondary status (4 = time limit).
       iStat2 = (lpSolver->secondaryStatus() == 9) ? 4 : 3;
     }
-    if (iStat == 0) {
+    if (standaloneSppAttempted_ && integerStatus_ == 3
+      && model_.status() == -1 && !babModel_ && model_.bestSolution()) {
+      fprintf(fp, "Stopped after SppGrasp");
+    } else if (iStat == 0) {
       fprintf(fp, "Optimal");
       if (iStat2 == 2) {
         fprintf(fp, " (within gap tolerance)");
@@ -8034,6 +8049,224 @@ int CbcSolver::runCliqueStrengthening()
   return 0;
 }
 
+static void forgetKeptSolutions(CbcModel &model);
+static bool sppGraspFeasible(const OsiSolverInterface &solver,
+  const std::vector< double > &solution);
+
+void CbcSolver::validateStandaloneSppIncumbent()
+{
+  OsiSolverInterface *solver = model_.solver();
+  if (standaloneSppColumns_ >= 0 && model_.bestSolution()) {
+    bool valid = standaloneSppColumns_ == solver->getNumCols();
+    if (valid) {
+      std::vector< double > previous(model_.bestSolution(),
+        model_.bestSolution() + standaloneSppColumns_);
+      valid = sppGraspFeasible(*solver, previous);
+      double offset = 0.0, objective = 0.0;
+      solver->getDblParam(OsiObjOffset, offset);
+      objective = -offset;
+      for (int j = 0; j < standaloneSppColumns_; ++j)
+        objective += solver->getObjCoefficients()[j] * previous[j];
+      objective *= solver->getObjSense();
+      valid = valid && std::isfinite(objective)
+        && fabs(objective - model_.getMinimizationObjValue()) <= 1.0e-7;
+    }
+    if (!valid) {
+      forgetKeptSolutions(model_);
+      model_.setCutoff(standaloneSppPreviousCutoff_);
+      standaloneSppColumns_ = -1;
+      integerStatus_ = -1;
+      model_.setProblemStatus(-1);
+      model_.setSecondaryStatus(-1);
+      delete babModel_;
+      babModel_ = nullptr;
+    }
+  } else if (!model_.bestSolution()) {
+    standaloneSppColumns_ = -1;
+  }
+}
+
+int CbcSolver::strengthenModel()
+{
+  OsiSolverInterface *solver = model_.solver();
+  if (!solver || !solver->getNumCols()) {
+    printGeneralWarning(model_, "No model to strengthen\n");
+    return -1;
+  }
+  if (solveStartSaved_) {
+    startSolveFromUserModel();
+    solveStartSaved_ = false;
+  }
+  validateStandaloneSppIncumbent();
+  const int mode = parameters_[CbcParam::CLQSTRENGTHENING]->modeVal();
+  clqstrMode_ = mode == CbcParameters::ClqStrBoth ? "both"
+    : mode == CbcParameters::ClqStrBefore         ? "before"
+    : mode == CbcParameters::ClqStrAfter          ? "after"
+                                                  : "off";
+  const double previousStart = model_.getDblParam(CbcModel::CbcStartSeconds);
+  const double previousLimit = model_.getMaximumSeconds();
+  model_.setMaximumSeconds(std::min(previousLimit,
+    parameters_[CbcParam::TIMELIMIT]->dblVal()));
+  model_.setDblParam(CbcModel::CbcStartSeconds,
+    model_.useElapsedTime() ? CoinGetTimeOfDay() : CoinCpuTime());
+  const bool feasible = preRootLPStrenghtening(solver, true);
+  model_.setDblParam(CbcModel::CbcStartSeconds, previousStart);
+  model_.setMaximumSeconds(previousLimit);
+  delete babModel_;
+  babModel_ = nullptr;
+  integerStatus_ = -1;
+  model_.setProblemStatus(-1);
+  model_.setSecondaryStatus(-1);
+  if (!feasible) {
+    forgetKeptSolutions(model_);
+    goodModel_ = false;
+    return 1;
+  }
+  validateStandaloneSppIncumbent();
+  if (standaloneSppAttempted_ && model_.bestSolution()) {
+    solver->setColSolution(model_.bestSolution());
+    integerStatus_ = 3;
+  }
+  return 0;
+}
+
+static bool sppGraspFeasible(const OsiSolverInterface &solver,
+  const std::vector< double > &solution)
+{
+  const int n = solver.getNumCols(), m = solver.getNumRows();
+  if (static_cast< int >(solution.size()) != n)
+    return false;
+  double primalTol = 1.0e-7;
+  solver.getDblParam(OsiPrimalTolerance, primalTol);
+  const double *lower = solver.getColLower(), *upper = solver.getColUpper();
+  for (int j = 0; j < n; ++j) {
+    const double x = solution[j];
+    if (!std::isfinite(x) || std::isnan(lower[j]) || std::isnan(upper[j])
+      || x < lower[j] - primalTol
+      || x > upper[j] + primalTol
+      || (solver.isInteger(j) && fabs(x - floor(x + 0.5)) > 1.0e-7))
+      return false;
+  }
+  std::vector< double > activity(m, 0.0);
+  solver.getMatrixByCol()->times(solution.data(), activity.data());
+  const double *rowLower = solver.getRowLower(), *rowUpper = solver.getRowUpper();
+  for (int i = 0; i < m; ++i) {
+    if (!std::isfinite(activity[i]) || std::isnan(rowLower[i]) || std::isnan(rowUpper[i])
+      || activity[i] < rowLower[i] - primalTol
+      || activity[i] > rowUpper[i] + primalTol)
+      return false;
+  }
+  return true;
+}
+
+int CbcSolver::runSppGrasp()
+{
+  standaloneSppAttempted_ = true;
+  OsiSolverInterface *solver = model_.solver();
+  if (!solver || !solver->getNumCols()) {
+    printGeneralWarning(model_, "No model for SppGrasp\n");
+    return -1;
+  }
+  if (solveStartSaved_) {
+    startSolveFromUserModel();
+    solveStartSaved_ = false;
+  }
+  validateStandaloneSppIncumbent();
+  OsiClpSolverInterface *clp = dynamic_cast< OsiClpSolverInterface * >(solver);
+  bool unsupported = clp && clp->numberSOS();
+  for (int i = 0; i < model_.numberObjects(); ++i)
+    if (!dynamic_cast< const CbcSimpleInteger * >(model_.object(i)))
+      unsupported = true;
+  for (int i = 0; i < model_.numberCutGenerators(); ++i)
+    if (model_.cutGenerator(i)->atSolution())
+      unsupported = true;
+  if (unsupported) {
+    printGeneralWarning(model_, "Standalone SppGrasp does not support SOS, non-integer objects, or lazy constraints\n");
+    return -1;
+  }
+  const bool useElapsed = model_.useElapsedTime();
+  const double start = useElapsed ? CoinGetTimeOfDay() : CoinCpuTime();
+  const double artificial = parameters_[CbcParam::SPPGRASPARTIFICIAL]->dblVal();
+  const double coverage = parameters_[CbcParam::SPPGRASPMINNATIVECOVERAGE]->dblVal();
+  std::string reason;
+  const int applicable = CbcHeuristicSppGrasp::applicability(*solver, artificial, &reason, coverage);
+  if (!applicable) {
+    printGeneralMessage(model_, "SppGrasp not applicable: " + reason);
+    return 0;
+  }
+  CbcModel work(*solver);
+  work.messageHandler()->setLogLevel(model_.messageHandler()->logLevel());
+  work.setUseElapsedTime(useElapsed);
+  work.setDblParam(CbcModel::CbcStartSeconds, start);
+  work.setMaximumSeconds(std::min(model_.getMaximumSeconds(),
+    parameters_[CbcParam::TIMELIMIT]->dblVal()));
+  if (work.maximumSecondsReached() || parameters_[CbcParam::SPPGRASPTIME]->dblVal() <= 0.0) {
+    printGeneralMessage(model_, "SppGrasp skipped: time limit reached");
+    return 0;
+  }
+  if (model_.bestSolution())
+    work.setBestSolution(model_.bestSolution(), solver->getNumCols(),
+      model_.getMinimizationObjValue(), false);
+  CbcHeuristicSppGrasp heuristic(work);
+  heuristic.setRootThreadLimit(parameters_[CbcParam::SPPGRASPTHREADS]->intVal());
+  heuristic.setMinimumNativeCoverage(coverage);
+  if (applicable == 2)
+    heuristic.setArtificialSlacks(artificial);
+  heuristic.setMaxTime(parameters_[CbcParam::SPPGRASPTIME]->dblVal());
+  heuristic.setMaxWork(1.0e6 * parameters_[CbcParam::SPPGRASPWORK]->dblVal());
+  heuristic.setMaxNoImprove(parameters_[CbcParam::SPPGRASPNOIMPROVE]->intVal());
+  CbcSppGrasp::RunParams options = heuristic.runParams();
+  options.lnsIterations = parameters_[CbcParam::SPPGRASPITERATIONS]->intVal();
+  options.destroyRows = parameters_[CbcParam::SPPGRASPDESTROYROWS]->intVal();
+  options.stallIterations = parameters_[CbcParam::SPPGRASPSTALL]->intVal();
+  options.destroyGrowProbability = parameters_[CbcParam::SPPGRASPDESTROYGROW]->dblVal();
+  options.relatedRowProbability = parameters_[CbcParam::SPPGRASPRELATEDROWS]->dblVal();
+  options.maxRealStallWork = 1.0e6 * parameters_[CbcParam::SPPGRASPREALSTALLWORK]->dblVal();
+  options.relatedAfterFeasible = true;
+  heuristic.setRunParams(options);
+  configureSppGraspCoverageTuning(heuristic, parameters_, "standalone");
+  int threads = 1;
+#ifdef CBC_THREAD
+  threads = std::max(1, parameters_[CbcParam::THREADS]->intVal() % 100);
+#endif
+  std::vector< double > solution(solver->getNumCols());
+  double objective = COIN_DBL_MAX;
+  if (!heuristic.solution(objective, solution.data(), !parameters_.noPrinting(), threads))
+    return 0;
+  if (!sppGraspFeasible(*solver, solution)) {
+    printGeneralWarning(model_, "SppGrasp returned a solution infeasible in the current model\n");
+    return -1;
+  }
+  double offset = 0.0;
+  solver->getDblParam(OsiObjOffset, offset);
+  objective = -offset;
+  for (int j = 0; j < solver->getNumCols(); ++j)
+    objective += solver->getObjCoefficients()[j] * solution[j];
+  objective *= solver->getObjSense();
+  if (!std::isfinite(objective)) {
+    printGeneralWarning(model_, "SppGrasp returned a nonfinite objective\n");
+    return -1;
+  }
+  const double cutoff = std::min(model_.getCutoff(),
+    parameters_[CbcParam::CUTOFF]->dblVal());
+  if (objective >= cutoff
+    || (model_.bestSolution() && objective >= model_.getMinimizationObjValue() - 1.0e-7))
+    return 0;
+  if (standaloneSppColumns_ < 0)
+    standaloneSppPreviousCutoff_ = model_.getCutoff();
+  model_.setBestSolution(solution.data(), solver->getNumCols(), objective, false);
+  standaloneSppColumns_ = solver->getNumCols();
+  model_.setCutoff(std::min(cutoff, objective + 1.0e-4));
+  model_.setSolutionCount(std::max(1, model_.getSolutionCount()));
+  solver->setColSolution(solution.data());
+  delete babModel_;
+  babModel_ = nullptr;
+  model_.setProblemStatus(-1);
+  model_.setSecondaryStatus(-1);
+  integerStatus_ = 3;
+  return 1;
+}
+
 // Extracted from CbcSolver::run() — the `case CbcParam::CHECKSOLUTION:` block.
 int CbcSolver::runCheckSolution(CbcParam *cbcParam, std::deque< std::string > &inputQueue)
 {
@@ -8126,6 +8359,7 @@ void CbcSolver::startSolveFromUserModel()
     if (!solveStartHadObjects_)
       model_.deleteObjects(false);
   }
+  validateStandaloneSppIncumbent();
   solveStartSaved_ = true;
   solveStartHadObjects_ = model_.numberObjects() > 0;
   solveStartLower_.assign(solver->getColLower(), solver->getColLower() + numberColumns);
@@ -12570,7 +12804,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
 #endif
       // TODO: See what's going on with these free-standing parameters
       initialPumpTune_ = 1005043;
-      tunePreProcess = 6|512; // hopefully mip-start test now OK);
+      tunePreProcess = 6 | 512; // hopefully mip-start test now OK);
       probingMode = CbcParameters::CGIfMove;
       parameters[CbcParam::DIVEOPT]->setVal(2);
       // Only apply the strategy default for FPUMPITS if the user hasn't set it
@@ -12765,7 +12999,8 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             lastWasImplicitImport = true;
           } else if (afterImplicitImport && goodModel
             && CoinParamUtils::matchParam(parameters.paramVec(), field,
-                 matchNdx, shortCount) == 1
+                 matchNdx, shortCount)
+              == 1
             && matchNdx == CbcParam::BAB) {
             // 'cbc model.mps solve', as in 2.10: the one command still
             // allowed without '-'
@@ -14081,6 +14316,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             printGeneralWarning(model_, "** Current model not valid\n");
             break;
           }
+          standaloneSppAttempted_ = false;
           startSolveFromUserModel();
           // The last solve's CglPreProcess holds its cut generators (preprocess()
           // adds new ones each time) and its models. Its CglProbing, sized for that
@@ -15605,6 +15841,14 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         } break;
         case CbcParam::CLIQUESTRENGTHEN: {
           if (runCliqueStrengthening())
+            continue;
+        } break;
+        case CbcParam::STRENGTHENMODEL: {
+          if (!goodModel || strengthenModel() != 0)
+            continue;
+        } break;
+        case CbcParam::RUNSPPGRASP: {
+          if (!goodModel || runSppGrasp() < 0)
             continue;
         } break;
         case CbcParam::DUMPPARAMS: {

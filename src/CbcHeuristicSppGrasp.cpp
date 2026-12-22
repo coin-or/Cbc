@@ -2089,6 +2089,8 @@ int CbcHeuristicSppGrasp::solution(double &objectiveValue, double *newSolution,
         << message.str() << CoinMessageEol;
     }
   }
+  if (coverageTuningStage_ == "standalone")
+    params.lnsIterations = std::min(params.lnsIterations, params_.lnsIterations);
   const double *bestSolution = model_->bestSolution();
   const bool hasIncumbent = bestSolution != NULL;
   std::vector< char > incumbent;

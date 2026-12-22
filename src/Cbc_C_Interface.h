@@ -1431,6 +1431,22 @@ Cbc_strengthenPackingRows(Cbc_Model *model, size_t n, const size_t rows[]);
 CBCLIB_EXPORT int CBC_LINKAGE
 Cbc_propagateBounds(Cbc_Model *model);
 
+/** Apply configured pre-root strengthening in place without solving an LP.
+ * Rows can be deleted or merged, but columns retain their indices.
+ * Configure stages with Cbc_setParameter(), as on the command line.
+ * Returns 0 on success, 1 if infeasibility is proved, -1 on error. */
+CBCLIB_EXPORT int CBC_LINKAGE
+Cbc_strengthenModel(Cbc_Model *model);
+
+/** Run SppGrasp without solving an LP, using the configured sppGrasp
+ * parameters and threads. A validated improving integer solution is made
+ * available through Cbc_bestSolution() and retained for a later Cbc_solve().
+ * Returns 1 if an improving solution was found, 0 if none was found or
+ * the model is inapplicable, and -1 for an unsupported model or error.
+ * Finding a solution does not prove optimality. */
+CBCLIB_EXPORT int CBC_LINKAGE
+Cbc_runSppGrasp(Cbc_Model *model);
+
 /*@}*/
 
 /**@name Accessing the solution and optimization status */

@@ -115,6 +115,9 @@ protected:
   int returnMode_ = 1;
   /// Solve result (0=optimal, 3=stopped, 6=infeasible, -1=not solved)
   int integerStatus_ = -1;
+  bool standaloneSppAttempted_ = false;
+  int standaloneSppColumns_ = -1;
+  double standaloneSppPreviousCutoff_ = 1.0e100;
   /// Total number of valid commands processed
   int numberGoodCommands_ = 0;
   /// Node strategy
@@ -513,6 +516,17 @@ public:
       \return 0 on success
   */
   int solveLp(const std::string &method = "");
+
+  /** Apply the configured pre-root strengthening stages in place, without
+      solving an LP. Rows may be deleted or merged; columns are not removed.
+      Returns 0 on success, 1 if infeasibility is proved, -1 on invalid input. */
+  int strengthenModel();
+
+  /** Run the configured SppGrasp search without solving an LP. A validated
+      improving solution is retained in model() for a subsequent MIP solve.
+      Returns 1 if an improving solution was found, 0 if none was found or the
+      model is inapplicable, and -1 for an unsupported or invalid model. */
+  int runSppGrasp();
   //@}
 
   ///@name Result accessors (valid after solve/run)
@@ -1032,6 +1046,7 @@ private:
       the old model.
   */
   void forgetPreviousSolve();
+  void validateStandaloneSppIncumbent();
 
   /** A new model was read: drop the priorities, branching directions,
       pseudocosts, starting solution, SOS sets, cuts and lot sizes that were

@@ -659,6 +659,8 @@ void CbcParameters::addCbcParams()
   // Action params — preprocessing
   parameters_[CbcParam::BOUNDPROP]->setTopic("MIP Preprocessing \u2014 Bound Propagation");
   parameters_[CbcParam::CLIQUESTRENGTHEN]->setTopic("MIP Preprocessing");
+  parameters_[CbcParam::STRENGTHENMODEL]->setTopic("MIP Preprocessing");
+  parameters_[CbcParam::RUNSPPGRASP]->setTopic("Heuristics");
 
   // Action params — other
   parameters_[CbcParam::STATISTICS]->setTopic("Output");
@@ -702,6 +704,7 @@ void CbcParameters::addCbcParams()
   parameters_[CbcParam::SPPGRASPWORK]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPARTIFICIAL]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPNOIMPROVE]->setTopic("Heuristics");
+  parameters_[CbcParam::SPPGRASPITERATIONS]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPSTAGEFIRSTPERCENT]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPTHREADS]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPDESTROYROWS]->setTopic("Heuristics");
@@ -935,6 +938,7 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::SPPGRASPSTALL]->setDefault(200);
     parameters_[CbcParam::SPPGRASPSTAGEFIRSTPERCENT]->setDefault(25);
     parameters_[CbcParam::SPPGRASPTHREADS]->setDefault(1);
+    parameters_[CbcParam::SPPGRASPITERATIONS]->setDefault(COIN_INT_MAX);
     parameters_[CbcParam::SPPGRASPDESTROYGROW]->setDefault(0.0);
     parameters_[CbcParam::SPPGRASPRELATEDROWS]->setDefault(0.0);
     parameters_[CbcParam::SPPGRASPREALSTALLWORK]->setDefault(0.0);
@@ -1691,6 +1695,27 @@ void CbcParameters::addCbcSolverActionParams()
     "phase; exposed here so it can be triggered manually, mirroring "
     "doBoundPropagation. After running, use writeModel to save the "
     "strengthened problem.",
+    CoinParam::displayPriorityHigh);
+
+  parameters_[CbcParam::STRENGTHENMODEL]->setup(
+    "strengthenModel",
+    "Apply pre-root strengthening without solving an LP",
+    "Applies the enabled bound propagation, clique strengthening, coefficient "
+    "strengthening, pre-root knapsack cuts and row reductions in place. "
+    "Rows may be deleted or merged; column indices are preserved. "
+    "No LP is solved. The individual steps are controlled by their usual "
+    "parameters; preRootLPStrenghtening controls only automatic strengthening "
+    "during solve.",
+    CoinParam::displayPriorityHigh);
+
+  parameters_[CbcParam::RUNSPPGRASP]->setup(
+    "runSppGrasp",
+    "Run SppGrasp without solving an LP",
+    "Runs SppGrasp on the current model and keeps any validated improving "
+    "integer solution as an incumbent for a later solve. This does not prove "
+    "optimality. Configure its effort with sppGraspIterations, sppGraspWork, "
+    "sppGraspNoImprove and sppGraspTime; use threads and sppGraspThreads "
+    "for parallel restarts.",
     CoinParam::displayPriorityHigh);
 
   parameters_[CbcParam::CHECKSOLUTION]->setup(
@@ -3756,6 +3781,15 @@ void CbcParameters::addCbcSolverIntParams()
     "Each call of the sppGrasp heuristic stops its large neighbourhood "
     "search after this many iterations without a new best solution (or on "
     "sppGraspWork). 0 means no limit.",
+    CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::SPPGRASPITERATIONS]->setup(
+    "sppGraspIterations",
+    "Maximum LNS iterations per standalone SppGrasp restart",
+    0, COIN_INT_MAX,
+    "Limits the standalone runSppGrasp action. Each restart can perform at "
+    "most this many LNS iterations; the work, no-improvement and time limits "
+    "can stop it earlier.",
     CoinParam::displayPriorityLow);
 
   parameters_[CbcParam::SPPGRASPFPUMP]->setup(

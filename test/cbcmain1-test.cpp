@@ -439,6 +439,94 @@ void testPreRootBatch()
   }
 }
 
+void testStandaloneSppGrasp()
+{
+  CoinPackedMatrix matrix(false, 0, 0);
+  matrix.setDimensions(0, 3);
+  int first[] = { 0, 2 }, second[] = { 1, 2 };
+  double elements[] = { 1.0, 1.0 };
+  matrix.appendRow(2, first, elements);
+  matrix.appendRow(2, second, elements);
+  matrix.appendRow(2, first, elements);
+  const double lower[] = { 0.0, 0.0, 0.0 }, upper[] = { 1.0, 1.0, 1.0 };
+  const double cost[] = { 2.0, 3.0, 1.0 }, rhs[] = { 1.0, 1.0, 1.0 };
+  OsiClpSolverInterface si;
+  si.loadProblem(matrix, lower, upper, cost, rhs, rhs);
+  for (int j = 0; j < 3; ++j)
+    si.setInteger(j);
+  CbcSolver solver(si);
+  solver.initialize();
+  solver.model()->messageHandler()->setLogLevel(0);
+  solver.parameters()[CbcParam::BOUNDPROPLEVEL]->setVal("off");
+  solver.parameters()[CbcParam::SINGLETONBOUNDS]->setVal("off");
+  solver.parameters()[CbcParam::CLQSTRENGTHENING]->setVal("off");
+  solver.parameters()[CbcParam::COEFSTRENGTHENING]->setVal("off");
+  solver.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(solver.strengthenModel() == 0 && solver.model()->solver()->getNumRows() == 2,
+    "standalone strengthening removes duplicate rows");
+  check(!solver.model()->solver()->isProvenOptimal(), "strengthening does not solve the LP");
+  check(solver.runSppGrasp() == 1 && solver.hasSolution(),
+    "standalone SppGrasp installs an incumbent");
+  check(!solver.model()->solver()->isProvenOptimal(), "SppGrasp does not solve the LP");
+  if (solver.hasSolution()) {
+    const double *x = solver.bestSolution();
+    check(fabs(x[0] + x[2] - 1.0) < 1e-8 && fabs(x[1] + x[2] - 1.0) < 1e-8,
+      "standalone incumbent satisfies the original rows");
+    const double objective = solver.objectiveValue();
+    std::deque< std::string > commands = { "-log=0", "-sec=0", "-solve", "-quit" };
+    solver.run(commands);
+    check(solver.hasSolution() && fabs(solver.objectiveValue() - objective) < 1e-7,
+      "a subsequent time-limited solve retains the standalone incumbent");
+  }
+  si.setObjSense(-1.0);
+  si.setDblParam(OsiObjOffset, 7.0);
+  CbcSolver maximize(si);
+  maximize.initialize();
+  maximize.model()->messageHandler()->setLogLevel(0);
+  maximize.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(maximize.runSppGrasp() == 1, "standalone SppGrasp supports maximization");
+  if (maximize.hasSolution()) {
+    const double *x = maximize.bestSolution();
+    const double expected = 2.0 * x[0] + 3.0 * x[1] + x[2] - 7.0;
+    check(fabs(maximize.objectiveValue() - expected) < 1e-8,
+      "maximization incumbent includes the objective offset");
+    check(maximize.runSppGrasp() == 0 && maximize.hasSolution(),
+      "a repeated call retains a non-improved incumbent");
+    OsiSolverInterface *changed = maximize.model()->solver();
+    changed->setObjCoeff(0, 7.0);
+    check(maximize.strengthenModel() == 0 && !maximize.hasSolution(),
+      "strengthening discards a stale incumbent after objective edits");
+    check(maximize.runSppGrasp() == 1, "SppGrasp can find a new incumbent after edits");
+    for (int j = 0; j < changed->getNumCols(); ++j)
+      changed->setColUpper(j, 0.0);
+    maximize.parameters()[CbcParam::TIMELIMIT]->setVal(0.0);
+    check(maximize.runSppGrasp() == 0 && !maximize.hasSolution(),
+      "an incumbent invalidated by model edits is discarded");
+  }
+
+  CbcSolver changedColumns(si);
+  changedColumns.initialize();
+  changedColumns.model()->messageHandler()->setLogLevel(0);
+  changedColumns.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(changedColumns.runSppGrasp() == 1, "SppGrasp finds an incumbent before adding a column");
+  CoinPackedVector empty;
+  changedColumns.model()->solver()->addCol(empty, 0.0, 1.0, 0.0);
+  changedColumns.parameters()[CbcParam::TIMELIMIT]->setVal(0.0);
+  check(changedColumns.runSppGrasp() == 0 && !changedColumns.hasSolution(),
+    "a changed column count discards the old incumbent safely");
+
+  CbcSolver editedForSolve(si);
+  editedForSolve.initialize();
+  editedForSolve.model()->messageHandler()->setLogLevel(0);
+  editedForSolve.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(editedForSolve.runSppGrasp() == 1, "SppGrasp finds an incumbent before a model edit");
+  for (int j = 0; j < editedForSolve.numCols(); ++j)
+    editedForSolve.model()->solver()->setColUpper(j, 0.0);
+  std::deque< std::string > commands = { "-log=0", "-sec=0", "-solve", "-quit" };
+  editedForSolve.run(commands);
+  check(!editedForSolve.hasSolution(), "a subsequent solve discards an invalidated incumbent");
+}
+
 /* The keywords of -rens, -dins and -rins that select more than a pass.
  * Rens 'djbefore', in the tree, and 'dj', in the -doHeuristic pass, used to
  * give plain RENS the node count -1 (2.10's table). smallBranchAndBound()
@@ -520,6 +608,7 @@ int main(int argc, char **argv)
   testLegacyDiveSchedule();
   testDirectionalFewest();
   testPreRootBatch();
+  testStandaloneSppGrasp();
   testUnboundedLp();
   testHeuristicKeywords();
   if (g_failures) {

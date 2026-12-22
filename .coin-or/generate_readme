@@ -135,6 +135,45 @@ echo "## DOCUMENTATION
  * [Cbc command-line guide](https://github.com/coin-or/COIN-OR-OptimizationSuite/raw/master/Installer/files/doc/cbcCommandLine.pdf)
 "
 
+cat <<'EOF'
+### Standalone strengthening and SppGrasp
+
+The `-strengthenModel` and `-runSppGrasp` actions run without solving an LP.
+For example:
+
+```sh
+cbc model.mps -boundPropLevel fixpoint -rowReductions on \
+  -threads 4 -sppGraspThreads 4 -sppGraspIterations 100 \
+  -strengthenModel -runSppGrasp -solve -solu result.sol
+```
+
+Strengthening modifies the loaded model in place: rows may be removed or
+merged, while column indices are preserved. Configure its stages with
+`boundPropLevel`, `boundPropMaxRounds`, `singletonBounds`, `clqstrengthen`,
+`coefStrengthening`, `preRootKnapsackCuts`, and `rowReductions`. The
+clique step runs for `clqstrengthen before` or `both`; `after` requires
+an LP solve and is not part of this action. The
+`preRootLPStrenghtening` switch controls automatic strengthening during
+`-solve`, not the explicit action. Bound propagation respects `-seconds`;
+other strengthening stages may run past it.
+
+SppGrasp's iteration limit is per restart; zero permits initial construction
+but no LNS iterations. `sppGraspWork`, `sppGraspNoImprove`, `sppGraspTime`,
+`sppGraspThreads`, `threads`, and the other SppGrasp parameters also apply.
+Parallel restarts require a threaded build. A feasible improving solution
+is retained as an incumbent for a later solve; it does not prove optimality.
+Standalone SppGrasp rejects SOS and lazy constraints.
+
+The C++ equivalents are `CbcSolver::strengthenModel()` and
+`CbcSolver::runSppGrasp()` after initialization; configure parameters via
+`CbcSolver::parameters()` and inspect the incumbent via `model()`. The C
+equivalents are `Cbc_strengthenModel()` and `Cbc_runSppGrasp()`, configured
+with `Cbc_setParameter()`; `Cbc_bestSolution()` exposes a found solution.
+Strengthening returns 0 for success, 1 for proven infeasibility, and -1 on
+error. SppGrasp returns 1 for an improving solution, 0 if none is found or
+the model is inapplicable, and -1 on error or unsupported constraints.
+EOF
+
 make_links
 
 echo "## CHANGELOG

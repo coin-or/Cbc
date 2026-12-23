@@ -403,6 +403,13 @@ public:
     {
     }
   };
+  class Observer {
+  public:
+    virtual ~Observer() {}
+    virtual bool candidate(const CbcSppGrasp &engine,
+      const std::vector< char > &solution) = 0;
+    virtual bool poll() = 0;
+  };
   /** GRASP followed by LNS; best receives the best solution found (the
       trivial one at worst). Returns its cost, COIN_DBL_MAX if none. With
       artificial columns, best is the best solution without them if one was
@@ -410,6 +417,9 @@ public:
   double run(const Config &config, const RunParams &params,
     std::vector< char > &best, RunStats *stats = NULL,
     const std::vector< char > *initial = NULL);
+  double run(const Config &config, const RunParams &params,
+    std::vector< char > &best, RunStats *stats,
+    const std::vector< char > *initial, Observer *observer);
   /** insert/eject local search; returns the new cost. level 1 covers the
       partitioning rows left open with slacks, level 2 greedily re-covers
       them with the cheapest (per row) columns that fit, slacks last. */
@@ -514,8 +524,12 @@ public:
   /// thread setup, or pass 1 when called from a parallel heuristic batch.
   int solution(double &objectiveValue, double *newSolution, bool standalone,
     int availableThreads);
+  int solution(double &objectiveValue, double *newSolution, bool standalone,
+    int availableThreads, CbcSppGrasp::Observer *observer);
   /// 0 uses all configured CBC threads; 1 keeps the original single search.
   void setRootThreadLimit(int limit) { rootThreadLimit_ = limit; }
+  /// Override the standalone search seed; zero preserves the legacy seed.
+  void setStandaloneSeed(unsigned int seed) { standaloneSeed_ = seed; }
 
   /// True if the model's solver has the structure the heuristic needs
   static bool isApplicable(const OsiSolverInterface &solver, bool needSlacks,
@@ -572,6 +586,7 @@ protected:
   double artificialFactor_;
   double minimumNativeCoverage_;
   int rootThreadLimit_;
+  unsigned int standaloneSeed_;
   std::string coverageTuningProfile_;
   std::string coverageTuningStage_;
   std::vector< std::pair< std::string, double > > coverageTuningValues_;

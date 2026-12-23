@@ -9,10 +9,12 @@
 #include <cctype>
 #include <cerrno>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <string>
 #include <vector>
 #include <deque>
+#include <exception>
 
 #include "Cbc_C_Interface.h"
 
@@ -233,6 +235,8 @@ struct Cbc_Model {
   cbc_incumbent_callback inc_callback;
   cbc_progress_info_callback progress_info_callback;
   void *progressInfoData;
+  std::unique_ptr< CbcStandaloneProgressHistory > standaloneProgressHistory;
+  bool standaloneSppPending = false;
   cbc_callback userCallBack;
 
   cbc_cut_callback cut_callback;
@@ -293,6 +297,7 @@ struct Cbc_Model {
   CglStored *lazyConstrs;
 
   int int_param[N_INT_PARAMS];
+  bool randomSeedSet = false;
   double dbl_param[N_DBL_PARAMS];
 
   /* used for MIP and continuous, just pointers */
@@ -1623,6 +1628,8 @@ void CBC_LINKAGE
 Cbc_setIntParam(Cbc_Model *model, enum IntParam which, const int val) {
   assert(which < N_INT_PARAMS);
   model->int_param[which] = val;
+  if (which == INT_PARAM_RANDOM_SEED)
+    model->randomSeedSet = true;
 }
 
 void CBC_LINKAGE
@@ -1659,6 +1666,11 @@ static bool Cbc_isAction(const std::string &name)
   if (start == std::string::npos)
     return false;
   const std::string field = name.substr(start);
+  std::string lower = field;
+  std::transform(lower.begin(), lower.end(), lower.begin(),
+    [](unsigned char ch) { return static_cast< char >(std::tolower(ch)); });
+  if (lower == "strengthenmodel" || lower == "runsppgrasp")
+    return true;
   CbcParameters &definitions = Cbc_parameterDefinitions();
   for (CoinParamVec *params : { &definitions.paramVec(), &definitions.clpParamVec() }) {
     for (CoinParam *param : *params) {
@@ -2921,6 +2933,364 @@ static void Cbc_getMIPOptimizationResults( Cbc_Model *model, CbcModel &cbcModel 
   memcpy(model->colValuesMS, cvalues.data(), sizeof(double)*model->nColsMS);
 }
 
+static int Cbc_configureStandalone(Cbc_Model *model, CbcSolver &solver)
+{
+  solver.initialize();
+  solver.parameters().disableWelcomePrinting();
+  solver.model()->setRandomSeed(model->int_param[INT_PARAM_RANDOM_SEED]);
+  solver.model()->setUseElapsedTime(model->int_param[INT_PARAM_ELAPSED_TIME] == 1);
+  solver.model()->setRoundIntegerVariables(model->int_param[INT_PARAM_ROUND_INT_VARS]);
+  std::deque< std::string > queue;
+  queue.push_back("-log=" + std::to_string(model->int_param[INT_PARAM_LOG_LEVEL]));
+  if (model->randomSeedSet)
+    queue.push_back("-randomCbcSeed=" + std::to_string(model->int_param[INT_PARAM_RANDOM_SEED]));
+  {
+    char tolerance[64];
+    snprintf(tolerance, sizeof(tolerance), "%.17g", model->dbl_param[DBL_PARAM_INT_TOL]);
+    queue.push_back(std::string("-integerTolerance=") + tolerance);
+  }
+  char value[64];
+  if (model->dbl_param[DBL_PARAM_TIME_LIMIT] != COIN_DBL_MAX) {
+    snprintf(value, sizeof(value), "%.17g", model->dbl_param[DBL_PARAM_TIME_LIMIT]);
+    queue.push_back(std::string("-seconds=") + value);
+  }
+  if (model->dbl_param[DBL_PARAM_CUTOFF] != COIN_DBL_MAX) {
+    snprintf(value, sizeof(value), "%.17g", model->dbl_param[DBL_PARAM_CUTOFF]);
+    queue.push_back(std::string("-cutoff=") + value);
+  }
+#ifdef CBC_THREAD
+  queue.push_back("-threads=" + std::to_string(model->int_param[INT_PARAM_THREADS]));
+#endif
+  for (const std::string &name : model->vcbcOptions) {
+    std::string field = name;
+    const size_t start = field.find_first_not_of('-');
+    if (start == std::string::npos)
+      continue;
+    field.erase(0, start);
+    if (Cbc_isAction(field)) {
+      fprintf(stderr, "Standalone configuration ignores action '%s'\n", field.c_str());
+      continue;
+    }
+    queue.push_back("-" + field + "=" + model->cbcOptions[name]);
+  }
+  const char *optionsFile = getenv("COIN_CBC_OPTIONS");
+  if (optionsFile) {
+    FILE *fp = fopen(optionsFile, "r");
+    if (!fp) {
+      fprintf(stderr, "Unable to open COIN_CBC_OPTIONS file %s\n", optionsFile);
+      return -1;
+    }
+    char line[512];
+    bool valid = true;
+    while (fgets(line, sizeof(line), fp)) {
+      if (line[0] == '*')
+        continue;
+      std::istringstream input(line);
+      std::string field;
+      while (input >> field) {
+        const size_t start = field.find_first_not_of('-');
+        if (start == std::string::npos) {
+          valid = false;
+          break;
+        }
+        field.erase(0, start);
+        const size_t equal = field.find('=');
+        const std::string name = field.substr(0, equal);
+        if (Cbc_isAction(name)) {
+          fprintf(stderr, "Standalone configuration ignores action '%s'\n", name.c_str());
+          continue;
+        }
+        if (equal == std::string::npos) {
+          std::string value;
+          if (!(input >> value)) {
+            fprintf(stderr, "Missing value for standalone option '%s'\n", name.c_str());
+            valid = false;
+            break;
+          }
+          field += "=" + value;
+        }
+        queue.push_back("-" + field);
+      }
+      if (!valid)
+        break;
+    }
+    if (ferror(fp)) {
+      fprintf(stderr, "Error reading COIN_CBC_OPTIONS file %s\n", optionsFile);
+      valid = false;
+    }
+    fclose(fp);
+    if (!valid)
+      return -1;
+  }
+  queue.push_back("-quit");
+  return solver.run(queue);
+}
+
+class CbcRowTrackingSolver : public OsiClpSolverInterface {
+public:
+  explicit CbcRowTrackingSolver(const OsiClpSolverInterface &solver)
+    : OsiClpSolverInterface(solver)
+  {
+    for (int i = 0; i < getNumRows(); ++i)
+      rowMap_.push_back(i);
+  }
+
+  OsiSolverInterface *clone(bool copyData = true) const override
+  {
+    if (copyData)
+      return new CbcRowTrackingSolver(*this);
+    OsiClpSolverInterface empty;
+    return new CbcRowTrackingSolver(empty);
+  }
+
+  void deleteRows(const int count, const int *indices) override
+  {
+    if (count <= 0) {
+      OsiClpSolverInterface::deleteRows(count, indices);
+      return;
+    }
+    std::vector< int > removed(indices, indices + count);
+    std::sort(removed.begin(), removed.end());
+    for (size_t i = 0; i < rowMap_.size(); ++i) {
+      int &row = rowMap_[i];
+      if (row < 0)
+        continue;
+      std::vector< int >::const_iterator pos = std::lower_bound(removed.begin(), removed.end(), row);
+      if (pos != removed.end() && *pos == row)
+        row = -1;
+      else
+        row -= static_cast< int >(pos - removed.begin());
+    }
+    OsiClpSolverInterface::deleteRows(count, indices);
+  }
+
+  const std::vector< int > &rowMap() const { return rowMap_; }
+
+private:
+  std::vector< int > rowMap_;
+};
+
+static int Cbc_strengthenModelImpl(Cbc_Model *model, int *rowMap, int rowMapSize)
+{
+  Cbc_flush(model);
+  const int originalRows = model->solver_->getNumRows();
+  if (rowMap && rowMapSize < originalRows) {
+    fprintf(stderr, "Cbc_strengthenModelWithRowMapping: row map is too small\n");
+    return -1;
+  }
+  model->standaloneProgressHistory.reset();
+  std::unique_ptr< CbcRowTrackingSolver > tracked;
+  if (rowMap)
+    tracked.reset(new CbcRowTrackingSolver(*model->solver_));
+  const OsiClpSolverInterface &source = tracked
+    ? static_cast< const OsiClpSolverInterface & >(*tracked) : *model->solver_;
+  CbcSolver solver(source);
+  if (Cbc_configureStandalone(model, solver))
+    return -1;
+  if (model->progress_info_callback)
+    solver.model()->prepareStandaloneProgress();
+  const int result = solver.strengthenModel();
+  if (result < 0)
+    return result;
+  if (model->progress_info_callback
+    || !solver.parameters()[CbcParam::PROGRESSCSVFILE]->fileName().empty())
+    model->standaloneProgressHistory.reset(
+      new CbcStandaloneProgressHistory(solver.model()->standaloneProgressHistory()));
+  OsiClpSolverInterface *strengthened = dynamic_cast< OsiClpSolverInterface * >(solver.model()->solver());
+  if (!strengthened) {
+    fprintf(stderr, "Cbc_strengthenModel: expected an OsiClp solver\n");
+    return -1;
+  }
+  if (rowMap) {
+    const CbcRowTrackingSolver *tracking = dynamic_cast< const CbcRowTrackingSolver * >(strengthened);
+    if (!tracking || tracking->rowMap().size() != static_cast< size_t >(originalRows)) {
+      fprintf(stderr, "Cbc_strengthenModelWithRowMapping: row tracking was lost\n");
+      return -1;
+    }
+    std::copy(tracking->rowMap().begin(), tracking->rowMap().end(), rowMap);
+  }
+  *model->solver_ = *strengthened;
+  fillAllNameIndexes(model);
+  model->lastOptimization = ModelNotOptimized;
+  Cbc_cleanOptResults(model);
+  if (model->mipBestSolution) {
+    delete model->mipSavedSolution;
+    delete model->mipSavedSolutionObj;
+    delete model->mipBestSolution;
+    delete model->mipRowActivity;
+    model->mipSavedSolution = NULL;
+    model->mipSavedSolutionObj = NULL;
+    model->mipBestSolution = NULL;
+    model->mipRowActivity = NULL;
+  }
+  return result;
+}
+
+int CBC_LINKAGE
+Cbc_strengthenModel(Cbc_Model *model)
+{
+  try {
+    return Cbc_strengthenModelImpl(model, NULL, 0);
+  } catch (const CoinError &error) {
+    fprintf(stderr, "Cbc_strengthenModel: %s::%s: %s\n",
+      error.className().c_str(), error.methodName().c_str(), error.message().c_str());
+  } catch (const std::exception &error) {
+    fprintf(stderr, "Cbc_strengthenModel: %s\n", error.what());
+  }
+  return -1;
+}
+
+int CBC_LINKAGE
+Cbc_strengthenModelWithRowMapping(Cbc_Model *model, int *rowMap, int rowMapSize)
+{
+  if (!rowMap) {
+    fprintf(stderr, "Cbc_strengthenModelWithRowMapping: null row map\n");
+    return -1;
+  }
+  try {
+    return Cbc_strengthenModelImpl(model, rowMap, rowMapSize);
+  } catch (const CoinError &error) {
+    fprintf(stderr, "Cbc_strengthenModelWithRowMapping: %s::%s: %s\n",
+      error.className().c_str(), error.methodName().c_str(), error.message().c_str());
+  } catch (const std::exception &error) {
+    fprintf(stderr, "Cbc_strengthenModelWithRowMapping: %s\n", error.what());
+  }
+  return -1;
+}
+
+static int Cbc_runSppGraspImpl(Cbc_Model *model)
+{
+  Cbc_flush(model);
+  if (model->nSos || model->solver_->numberSOS() || model->lazyConstrs
+    || model->cutCBAtSol) {
+    fprintf(stderr, "Cbc_runSppGrasp: SOS and lazy constraints are not supported\n");
+    return -1;
+  }
+  CbcSolver solver(*model->solver_);
+  if (Cbc_configureStandalone(model, solver))
+    return -1;
+  Cbc_addMS(model, *solver.model());
+  if (model->standaloneProgressHistory && model->standaloneProgressHistory->preparation)
+    solver.model()->restoreStandaloneProgress(*model->standaloneProgressHistory);
+  model->standaloneProgressHistory.reset();
+  if (model->progress_info_callback) {
+    Cbc_EventHandler handler(solver.model());
+    handler.info_callback = model->progress_info_callback;
+    handler.infoData = model->progressInfoData;
+    handler.cModel = model;
+#ifdef CBC_THREAD
+    handler.cbcMutex = &model->cbcMutexEvent;
+#endif
+    solver.model()->passInEventHandler(&handler);
+  }
+  const bool hadPrevious = model->lastOptimization == IntegerOptimization
+    && model->mipNumSavedSolutions > 0 && model->mipBestSolution;
+  bool retainedPrevious = false;
+  if (hadPrevious && model->mipBestSolution->size() == static_cast< size_t >(Cbc_getNumCols(model))) {
+    double rowViolation, colViolation;
+    int rowIndex, colIndex;
+    const double *previous = model->mipBestSolution->data();
+    bool finite = true;
+    for (int j = 0; j < Cbc_getNumCols(model); ++j)
+      finite = finite && std::isfinite(previous[j]);
+    if (finite && Cbc_checkFeasibility(model, previous, &rowViolation, &rowIndex,
+          &colViolation, &colIndex)) {
+      double offset = 0.0, objective = 0.0;
+      model->solver_->getDblParam(OsiObjOffset, offset);
+      objective = -offset;
+      for (int j = 0; j < Cbc_getNumCols(model); ++j)
+        objective += model->solver_->getObjCoefficients()[j] * previous[j];
+      objective *= model->solver_->getObjSense();
+      if (std::isfinite(objective)) {
+        solver.model()->setBestSolution(previous, Cbc_getNumCols(model), objective, false);
+        retainedPrevious = true;
+      }
+    }
+  }
+  if (hadPrevious && !retainedPrevious) {
+    if (model->iniSol && *model->iniSol == *model->mipBestSolution) {
+      delete model->iniSol;
+      model->iniSol = NULL;
+    }
+    Cbc_cleanOptResults(model);
+    model->mipStatus = 1;
+  }
+  if (model->iniSol && model->iniSol->size() == static_cast< size_t >(Cbc_getNumCols(model))) {
+    const double *initial = model->iniSol->data();
+    double rowViolation, colViolation;
+    int rowIndex, colIndex;
+    bool finite = true;
+    for (int j = 0; j < Cbc_getNumCols(model); ++j)
+      finite = finite && std::isfinite(initial[j]);
+    if (finite && Cbc_checkFeasibility(model, initial, &rowViolation, &rowIndex,
+          &colViolation, &colIndex)) {
+      double offset = 0.0, objective = 0.0;
+      model->solver_->getDblParam(OsiObjOffset, offset);
+      objective = -offset;
+      for (int j = 0; j < Cbc_getNumCols(model); ++j)
+        objective += model->solver_->getObjCoefficients()[j] * initial[j];
+      objective *= model->solver_->getObjSense();
+      if (std::isfinite(objective)
+        && (!solver.model()->bestSolution()
+          || objective < solver.model()->getMinimizationObjValue() - 1.0e-7))
+        solver.model()->setBestSolution(initial, Cbc_getNumCols(model), objective, false);
+    } else {
+      fprintf(stderr, "Cbc_runSppGrasp: initial solution is infeasible; preserving it for solve\n");
+    }
+  }
+  std::vector< std::string > originalNames;
+  std::vector< double > originalValues;
+  for (int i = 0; i < model->nColsMS; ++i) {
+    originalNames.push_back(model->colNamesMS[i]);
+    originalValues.push_back(model->colValuesMS[i]);
+  }
+  const int result = solver.runSppGrasp();
+  if (result < 0)
+    return result;
+  model->standaloneSppPending = true;
+  if (model->progress_info_callback
+    || !solver.parameters()[CbcParam::PROGRESSCSVFILE]->fileName().empty())
+    model->standaloneProgressHistory.reset(
+      new CbcStandaloneProgressHistory(solver.model()->standaloneProgressHistory()));
+  Cbc_cleanOptResults(model);
+  model->lastOptimization = IntegerOptimization;
+  if (solver.model()->bestSolution()) {
+    Cbc_getMIPOptimizationResults(model, *solver.model());
+    if (!originalNames.empty()) {
+      std::vector< const char * > names;
+      for (const std::string &name : originalNames)
+        names.push_back(name.c_str());
+      Cbc_setMIPStart(model, static_cast< int >(names.size()), names.data(), originalValues.data());
+    }
+    model->mipIsInitialSolveAbandoned = 0;
+    model->mipIsInitialSolveProvenOptimal = 0;
+    model->mipIsInitialSolveProvenPrimalInfeasible = 0;
+    double offset = 0.0;
+    model->solver_->getDblParam(OsiObjOffset, offset);
+    model->obj_value = -offset;
+    for (int j = 0; j < Cbc_getNumCols(model); ++j)
+      model->obj_value += model->solver_->getObjCoefficients()[j] * solver.model()->bestSolution()[j];
+    Cbc_setInitialSolution(model, solver.model()->bestSolution());
+  }
+  model->mipStatus = 1;
+  model->mipSecStatus = solver.model()->secondaryStatus() == 5 ? 5 : -1;
+  return result;
+}
+
+int CBC_LINKAGE
+Cbc_runSppGrasp(Cbc_Model *model)
+{
+  try {
+    return Cbc_runSppGraspImpl(model);
+  } catch (const CoinError &error) {
+    fprintf(stderr, "Cbc_runSppGrasp: %s::%s: %s\n",
+      error.className().c_str(), error.methodName().c_str(), error.message().c_str());
+  } catch (const std::exception &error) {
+    fprintf(stderr, "Cbc_runSppGrasp: %s\n", error.what());
+  }
+  return -1;
+}
+
 int CBC_LINKAGE
 Cbc_solve(Cbc_Model *model)
 {
@@ -3068,6 +3438,10 @@ Cbc_solve(Cbc_Model *model)
     CbcSolver cbcSolver(cbcModel);
     cbcSolver.initialize();
     cbcSolver.parameters().disableWelcomePrinting();
+    if (model->standaloneSppPending) {
+      cbcSolver.noteStandaloneSppGrasp();
+      model->standaloneSppPending = false;
+    }
 
     // adds SOSs if any
     Cbc_addAllSOS(model, *cbcSolver.model());
@@ -3221,6 +3595,14 @@ if (fp) {
     cbcSolver.model()->setRoundIntegerVariables( model->int_param[INT_PARAM_ROUND_INT_VARS] );
     cbcSolver.model()->setRandomSeed(model->int_param[INT_PARAM_RANDOM_SEED]);
     cbcSolver.model()->setUseElapsedTime( (model->int_param[INT_PARAM_ELAPSED_TIME] == 1) );
+    if (model->standaloneProgressHistory
+      && (model->nSos || model->solver_->numberSOS() || model->lazyConstrs || model->cutCBAtSol)) {
+      fprintf(stderr, "Standalone progress history discarded: model constraints changed\n");
+      model->standaloneProgressHistory.reset();
+    }
+    if (model->standaloneProgressHistory)
+      cbcSolver.model()->restoreStandaloneProgress(*model->standaloneProgressHistory);
+    model->standaloneProgressHistory.reset();
 
     cbcSolver.run(inputQueue, cbc_callb);
 
@@ -4038,7 +4420,7 @@ Cbc_bestSolution(Cbc_Model *model)
         return NULL;
       return model->solver_->getColSolution();
     case IntegerOptimization:
-      if (model->mipBestSolution)
+      if (model->mipNumSavedSolutions > 0 && model->mipBestSolution)
         return VEC_PTR(model->mipBestSolution);
       else
         return NULL;
@@ -4109,6 +4491,7 @@ Cbc_clone(Cbc_Model *model)
   result->obj_value = model->obj_value;
 
   result->lastOptimization = model->lastOptimization;
+  result->standaloneSppPending = model->standaloneSppPending;
 
   if (model->slack) {
     result->slack = new std::vector<double>(model->slack->begin(), model->slack->end());
@@ -4190,6 +4573,7 @@ Cbc_clone(Cbc_Model *model)
   result->dualp = model->dualp;
 
   memcpy(result->int_param, model->int_param, sizeof(result->int_param));
+  result->randomSeedSet = model->randomSeedSet;
   memcpy(result->dbl_param, model->dbl_param, sizeof(result->dbl_param));
 
   result->vcbcOptions = model->vcbcOptions;

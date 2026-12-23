@@ -165,6 +165,14 @@ struct CbcProgressInfo {
   const char *source = "";
 };
 
+struct CbcStandaloneProgressHistory {
+  double clockOrigin = 0.0;
+  bool useElapsed = true;
+  bool preparation = false;
+  std::shared_ptr< OsiSolverInterface > model;
+  std::vector< std::pair< double, double > > incumbents;
+};
+
 class CBCLIB_EXPORT CbcModel {
 
 public:
@@ -863,6 +871,7 @@ public:
   /** Queue a validated incumbent accepted before branchAndBound for the
       progress CSV. This does not fire CbcEventHandler callbacks. */
   void recordPreSearchIncumbent(double objective, const char *source);
+  void recordPreSearchIncumbent(double objective, const char *source, bool originalSense);
   /// Open a CSV recording time,primal,dual,source,nodes at each incumbent and bound update ("" closes it)
   void setProgressCsv(const std::string &fileName, double minRelChange = 1.0e-4, double heartbeatSeconds = 1.0);
   /** Report an improved incumbent (called by whichever thread found it, also
@@ -880,6 +889,16 @@ public:
   {
     return progressOwner_ ? progressOwner_->progressInfo_ : progressInfo_;
   }
+  /// Dispatch a standalone heuristic snapshot. The caller serialises delivery.
+  bool notifyStandaloneProgress(const CbcProgressInfo &info);
+  void prepareStandaloneProgress();
+  void finishStandalonePreparation();
+  /// Start and preserve a standalone trace for a subsequent solve.
+  void beginStandaloneProgress();
+  bool continueStandaloneProgress();
+  bool takeStandaloneProgress();
+  CbcStandaloneProgressHistory standaloneProgressHistory() const;
+  void restoreStandaloneProgress(const CbcStandaloneProgressHistory &history);
   /** Throttled report of the best bound over the open nodes (call once per node). */
   void sampleTreeDualBound();
   /// Master-thread sampling of the dual bound when worker threads run the tree
@@ -889,6 +908,7 @@ public:
 private:
   void publishProgress(const char *source, CbcProgressInfo::Kind kind, bool writeRow,
     bool notifyHandler = true);
+  double progressTrueObjValue(double value) const;
 public:
 
   /** Set the
@@ -3756,6 +3776,11 @@ private:
   /// Absolute clock origin for full-solve progress timestamps (not reset with B&B limits).
   double progressClockOrigin_ = 0.0;
   bool progressClockOriginSet_ = false;
+  bool standaloneProgress_ = false;
+  bool standalonePreparation_ = false;
+  bool standaloneProgressConsumed_ = false;
+  bool standaloneProgressElapsed_ = true;
+  std::shared_ptr< OsiSolverInterface > standaloneProgressModel_;
   struct PendingProgressIncumbent {
     double seconds;
     double objective;

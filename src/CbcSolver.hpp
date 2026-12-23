@@ -115,6 +115,9 @@ protected:
   int returnMode_ = 1;
   /// Solve result (0=optimal, 3=stopped, 6=infeasible, -1=not solved)
   int integerStatus_ = -1;
+  bool standaloneSppAttempted_ = false;
+  int standaloneSppColumns_ = -1;
+  double standaloneSppPreviousCutoff_ = 1.0e100;
   /// Total number of valid commands processed
   int numberGoodCommands_ = 0;
   /// Node strategy
@@ -513,6 +516,26 @@ public:
       \return 0 on success
   */
   int solveLp(const std::string &method = "");
+
+  /** Apply the configured pre-root strengthening stages in place, without
+      solving an LP. Rows may be deleted or merged; columns are not removed.
+      Returns 0 on success, 1 if infeasibility is proved, -1 on invalid input. */
+  int strengthenModel();
+
+  /** Run the configured SppGrasp search without solving an LP. A validated
+      improving solution is retained in model() for a subsequent MIP solve.
+      An installed CbcEventHandler receives serialized progress events with
+      no dual bound; returning stop requests cooperative cancellation. The
+      live objective is in progressInfo(); bestSolution() is updated only
+      after the standalone call returns. The progressCsv parameter writes the
+      same incumbent timeline. If progress
+      was enabled before strengthenModel(), the clock includes that step;
+      otherwise it begins with this call.
+      Returns 1 if an improving solution was found, 0 if none was found or the
+      model is inapplicable, and -1 for an unsupported or invalid model. */
+  int runSppGrasp();
+  /// Mark an externally performed standalone run for the next MIP solve.
+  void noteStandaloneSppGrasp() { standaloneSppAttempted_ = true; }
   //@}
 
   ///@name Result accessors (valid after solve/run)
@@ -575,7 +598,7 @@ public:
       set partitioning/packing problem with slacks (or, with
       sppGraspArtificial, artificial ones where missing), installing any solution
       found as incumbent of model_ and babModel_. Sets sppGraspOriginal_. */
-  void babRunSppGraspOriginal();
+  void babRunSppGraspOriginal(bool skip);
 
   /** Register all cut generators on babModel based on this solver's
       current parameter, conflict-graph, and clique-detection settings.
@@ -854,6 +877,8 @@ private:
       checks the solution against it. NULL when no solve is running or the
       pre-root steps left the rows as they were. */
   OsiClpSolverInterface *userRowsSolver_ = nullptr;
+  /// Rows before the first standalone CLI strengthening action.
+  OsiClpSolverInterface *standaloneUserRowsSolver_ = nullptr;
   /// Original CoinModel
   CoinModel *originalCoinModel_ = nullptr;
   /// Cut generators
@@ -1032,6 +1057,7 @@ private:
       the old model.
   */
   void forgetPreviousSolve();
+  void validateStandaloneSppIncumbent();
 
   /** A new model was read: drop the priorities, branching directions,
       pseudocosts, starting solution, SOS sets, cuts and lot sizes that were

@@ -254,6 +254,58 @@ documentation [here](https://coin-or.github.io/Cbc/Doxygen).
  * Source code [examples](examples)
  * [Cbc command-line guide](https://github.com/coin-or/COIN-OR-OptimizationSuite/raw/master/Installer/files/doc/cbcCommandLine.pdf)
 
+### Standalone strengthening and SppGrasp
+
+The `-doStrengthening` and `-doSppGrasp` actions run without solving an LP
+(`-strengthenModel` and `-runSppGrasp` remain aliases). For example:
+
+```sh
+cbc model.mps -boundPropLevel fixpoint -rowReductions on \
+  -threads 4 -sppGraspThreads 4 -sppGraspIterations 100 \
+  -doStrengthening -doSppGrasp -solve -solu result.sol
+```
+
+Strengthening modifies the loaded model in place: rows may be removed or
+merged, while column indices are preserved. Configure its stages with
+`boundPropLevel`, `boundPropMaxRounds`, `singletonBounds`, `clqstrengthen`,
+`coefStrengthening`, `preRootKnapsackCuts`, and `rowReductions`. The
+clique step runs for `clqstrengthen before` or `both`; `after` requires
+an LP solve and is not part of this action. The
+`preRootLPStrenghtening` switch controls automatic strengthening during
+`-solve`, not the explicit action. Bound propagation respects `-seconds`;
+other strengthening stages may run past it.
+CLI solution output and checking use the original rows; export writes the
+strengthened model.
+
+SppGrasp's iteration limit is per restart; zero permits initial construction
+but no LNS iterations. `sppGraspWork`, `sppGraspNoImprove`, `sppGraspTime`,
+`sppGraspThreads`, `threads`, and the other SppGrasp parameters also apply.
+Parallel restarts require a threaded build. A feasible improving solution
+is retained as an incumbent for a later solve; it does not prove optimality.
+`randomCbcSeed` controls standalone SppGrasp, with a different deterministic
+stream for each restart; 0 selects a time-based seed and -1 uses the default.
+Fixed seeds and work limits reproduce the final solution for a fixed thread
+count, unless a time limit or a callback interrupts the run. Parallel callback
+order may vary.
+In the C API, an explicitly set `INT_PARAM_RANDOM_SEED` supplies the default
+seed; `randomCbcSeed` settings override it. The standalone default is 42.
+Standalone SppGrasp rejects SOS and lazy constraints. A sparse MIP start is
+checked with omitted variables set to zero; if infeasible, it remains available
+for completion during a later solve. The next solve skips duplicate original-model
+SppGrasp passes but can still run the root heuristic after preprocessing.
+
+The C++ equivalents are `CbcSolver::strengthenModel()` and
+`CbcSolver::runSppGrasp()` after initialization; configure parameters via
+`CbcSolver::parameters()` and inspect the incumbent via `model()`. The C
+equivalents are `Cbc_strengthenModel()` and `Cbc_runSppGrasp()`, configured
+with `Cbc_setParameter()`; `Cbc_bestSolution()` exposes a found solution.
+Standalone calls also read `COIN_CBC_OPTIONS` settings, but ignore actions in
+that file so they cannot trigger a solve.
+`Cbc_strengthenModelWithRowMapping()` additionally reports the new index of
+each original row, or -1 for a deleted row.
+Strengthening returns 0 for success, 1 for proven infeasibility, and -1 on
+error. SppGrasp returns 1 for an improving solution, 0 if none is found or
+the model is inapplicable, and -1 on error or unsupported constraints.
 
 ## Project Links
 

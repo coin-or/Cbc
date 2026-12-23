@@ -41,6 +41,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -439,6 +440,155 @@ void testPreRootBatch()
   }
 }
 
+class StandaloneProgressProbe : public CbcEventHandler {
+public:
+  struct State {
+    int incumbents = 0, finals = 0;
+    double primal = 1.0e50;
+    bool cancel = true;
+  };
+  explicit StandaloneProgressProbe(State &state) : state_(state) {}
+  CbcEventHandler *clone() const { return new StandaloneProgressProbe(*this); }
+  CbcAction event(CbcEvent event)
+  {
+    if (event == progress) {
+      const CbcProgressInfo &info = model_->progressInfo();
+      if (info.kind == CbcProgressInfo::incumbent) {
+        ++state_.incumbents;
+        state_.primal = info.primal;
+        return state_.cancel ? stop : noAction;
+      }
+      if (info.kind == CbcProgressInfo::final) {
+        ++state_.finals;
+        state_.primal = info.primal;
+      }
+    }
+    return noAction;
+  }
+private:
+  State &state_;
+};
+
+void testStandaloneSppGrasp()
+{
+  CoinPackedMatrix matrix(false, 0, 0);
+  matrix.setDimensions(0, 3);
+  int first[] = { 0, 2 }, second[] = { 1, 2 };
+  double elements[] = { 1.0, 1.0 };
+  matrix.appendRow(2, first, elements);
+  matrix.appendRow(2, second, elements);
+  matrix.appendRow(2, first, elements);
+  const double lower[] = { 0.0, 0.0, 0.0 }, upper[] = { 1.0, 1.0, 1.0 };
+  const double cost[] = { 2.0, 3.0, 1.0 }, rhs[] = { 1.0, 1.0, 1.0 };
+  OsiClpSolverInterface si;
+  si.loadProblem(matrix, lower, upper, cost, rhs, rhs);
+  for (int j = 0; j < 3; ++j)
+    si.setInteger(j);
+  for (double sense : { 1.0, -1.0 }) {
+    si.setObjSense(sense);
+    CbcSolver monitored(si);
+    monitored.initialize();
+    monitored.model()->messageHandler()->setLogLevel(0);
+    StandaloneProgressProbe::State state;
+    StandaloneProgressProbe probe(state);
+    monitored.model()->passInEventHandler(&probe);
+    monitored.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+    check(monitored.runSppGrasp() == 1 && monitored.hasSolution(),
+      "C++ progress callback cancellation retains the incumbent");
+    check(state.incumbents == 1 && state.finals == 1
+        && fabs(state.primal - monitored.objectiveValue()) < 1e-8
+        && monitored.model()->secondaryStatus() == 5,
+      "C++ standalone progress reports the saved result and user stop");
+    if (monitored.hasSolution()) {
+      for (int j = 0; j < monitored.numCols(); ++j) {
+        if (monitored.bestSolution()[j] == 0.0) {
+          monitored.model()->solver()->setColUpper(j, 0.0);
+          break;
+        }
+      }
+      state.cancel = false;
+      state.incumbents = state.finals = 0;
+      std::deque< std::string > commands = { "-log=0", "-sec=0", "-solve", "-quit" };
+      monitored.run(commands);
+      check(state.finals == 1 && monitored.hasSolution()
+          && fabs(state.primal - monitored.objectiveValue()) < 1e-8,
+        "edited model discards old history but reports its own final callback");
+    }
+  }
+  si.setObjSense(1.0);
+  CbcSolver solver(si);
+  solver.initialize();
+  solver.model()->messageHandler()->setLogLevel(0);
+  solver.parameters()[CbcParam::BOUNDPROPLEVEL]->setVal("off");
+  solver.parameters()[CbcParam::SINGLETONBOUNDS]->setVal("off");
+  solver.parameters()[CbcParam::CLQSTRENGTHENING]->setVal("off");
+  solver.parameters()[CbcParam::COEFSTRENGTHENING]->setVal("off");
+  solver.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(solver.strengthenModel() == 0 && solver.model()->solver()->getNumRows() == 2,
+    "standalone strengthening removes duplicate rows");
+  check(!solver.model()->solver()->isProvenOptimal(), "strengthening does not solve the LP");
+  check(solver.runSppGrasp() == 1 && solver.hasSolution(),
+    "standalone SppGrasp installs an incumbent");
+  check(!solver.model()->solver()->isProvenOptimal(), "SppGrasp does not solve the LP");
+  if (solver.hasSolution()) {
+    const double *x = solver.bestSolution();
+    check(fabs(x[0] + x[2] - 1.0) < 1e-8 && fabs(x[1] + x[2] - 1.0) < 1e-8,
+      "standalone incumbent satisfies the original rows");
+    const double objective = solver.objectiveValue();
+    std::deque< std::string > commands = { "-log=0", "-sec=0", "-solve", "-quit" };
+    solver.run(commands);
+    check(solver.hasSolution() && fabs(solver.objectiveValue() - objective) < 1e-7,
+      "a subsequent time-limited solve retains the standalone incumbent");
+  }
+  si.setObjSense(-1.0);
+  si.setDblParam(OsiObjOffset, 7.0);
+  CbcSolver maximize(si);
+  maximize.initialize();
+  maximize.model()->messageHandler()->setLogLevel(0);
+  maximize.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(maximize.runSppGrasp() == 1, "standalone SppGrasp supports maximization");
+  if (maximize.hasSolution()) {
+    const double *x = maximize.bestSolution();
+    const double expected = 2.0 * x[0] + 3.0 * x[1] + x[2] - 7.0;
+    check(fabs(maximize.objectiveValue() - expected) < 1e-8,
+      "maximization incumbent includes the objective offset");
+    check(maximize.runSppGrasp() == 0 && maximize.hasSolution(),
+      "a repeated call retains a non-improved incumbent");
+    OsiSolverInterface *changed = maximize.model()->solver();
+    changed->setObjCoeff(0, 7.0);
+    check(maximize.strengthenModel() == 0 && !maximize.hasSolution(),
+      "strengthening discards a stale incumbent after objective edits");
+    check(maximize.runSppGrasp() == 1, "SppGrasp can find a new incumbent after edits");
+    for (int j = 0; j < changed->getNumCols(); ++j)
+      changed->setColUpper(j, 0.0);
+    maximize.parameters()[CbcParam::TIMELIMIT]->setVal(0.0);
+    check(maximize.runSppGrasp() == 0 && !maximize.hasSolution(),
+      "an incumbent invalidated by model edits is discarded");
+  }
+
+  CbcSolver changedColumns(si);
+  changedColumns.initialize();
+  changedColumns.model()->messageHandler()->setLogLevel(0);
+  changedColumns.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(changedColumns.runSppGrasp() == 1, "SppGrasp finds an incumbent before adding a column");
+  CoinPackedVector empty;
+  changedColumns.model()->solver()->addCol(empty, 0.0, 1.0, 0.0);
+  changedColumns.parameters()[CbcParam::TIMELIMIT]->setVal(0.0);
+  check(changedColumns.runSppGrasp() == 0 && !changedColumns.hasSolution(),
+    "a changed column count discards the old incumbent safely");
+
+  CbcSolver editedForSolve(si);
+  editedForSolve.initialize();
+  editedForSolve.model()->messageHandler()->setLogLevel(0);
+  editedForSolve.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(0);
+  check(editedForSolve.runSppGrasp() == 1, "SppGrasp finds an incumbent before a model edit");
+  for (int j = 0; j < editedForSolve.numCols(); ++j)
+    editedForSolve.model()->solver()->setColUpper(j, 0.0);
+  std::deque< std::string > commands = { "-log=0", "-sec=0", "-solve", "-quit" };
+  editedForSolve.run(commands);
+  check(!editedForSolve.hasSolution(), "a subsequent solve discards an invalidated incumbent");
+}
+
 /* The keywords of -rens, -dins and -rins that select more than a pass.
  * Rens 'djbefore', in the tree, and 'dj', in the -doHeuristic pass, used to
  * give plain RENS the node count -1 (2.10's table). smallBranchAndBound()
@@ -507,6 +657,30 @@ void testHeuristicKeywords()
 
 int main(int argc, char **argv)
 {
+  if (argc == 7 && std::string(argv[1]) == "--seed-test") {
+    OsiClpSolverInterface si;
+    si.messageHandler()->setLogLevel(0);
+    if (si.readMps(argv[2], ""))
+      return 1;
+    CbcSolver solver(si);
+    solver.initialize();
+    solver.model()->messageHandler()->setLogLevel(0);
+    solver.parameters()[CbcParam::RANDOMSEED]->setVal(std::atoi(argv[3]));
+    if (std::string(argv[6]) == "threaded")
+      solver.parameters()[CbcParam::THREADS]->setVal(std::atoi(argv[4]));
+    solver.parameters()[CbcParam::SPPGRASPTHREADS]->setVal(std::atoi(argv[4]));
+    solver.parameters()[CbcParam::SPPGRASPITERATIONS]->setVal(4);
+    solver.parameters()[CbcParam::SPPGRASPWORK]->setVal(1.0);
+    solver.parameters()[CbcParam::SPPGRASPTIME]->setVal(30.0);
+    if (solver.runSppGrasp() != 1 || !solver.hasSolution())
+      return 1;
+    printf("seed-objective %.17g\n", solver.objectiveValue());
+    return 0;
+  }
+  if (argc == 2 && std::string(argv[1]) == "--standalone") {
+    testStandaloneSppGrasp();
+    return g_failures ? 1 : 0;
+  }
   if (argc > 1) {
     printf("Usage: %s\nChecks what CbcMain1() leaves in the caller's CbcModel.\n",
       argv[0]);
@@ -520,6 +694,7 @@ int main(int argc, char **argv)
   testLegacyDiveSchedule();
   testDirectionalFewest();
   testPreRootBatch();
+  testStandaloneSppGrasp();
   testUnboundedLp();
   testHeuristicKeywords();
   if (g_failures) {

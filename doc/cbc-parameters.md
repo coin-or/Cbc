@@ -1,6 +1,6 @@
 # CBC Parameter Reference
 
-*CBC v2.933-140-g6c69fc09-dirty — October 2026*
+*CBC v2.933-377-g0c6d704c — December 2026*
 
 Parameters are specified on the command line **before** `-solve`:
 ```
@@ -12,11 +12,11 @@ Both single-dash (`-sec`) and double-dash (`--sec`) styles are accepted.
 ## Contents
 
 - [Stopping](#stopping) (10 parameters)
-- [MIP Preprocessing](#mip-preprocessing) (13 parameters)
+- [MIP Preprocessing](#mip-preprocessing) (15 parameters)
 - [MIP Preprocessing — Bound Propagation](#mip-preprocessing-—-bound-propagation) (9 parameters)
 - [LP Presolve](#lp-presolve) (3 parameters)
-- [Cuts](#cuts) (66 parameters)
-- [Heuristics](#heuristics) (85 parameters)
+- [Cuts](#cuts) (71 parameters)
+- [Heuristics](#heuristics) (105 parameters)
 - [Branching](#branching) (8 parameters)
 - [Tolerances](#tolerances) (6 parameters)
 - [Conflict Graph](#conflict-graph) (5 parameters)
@@ -25,8 +25,8 @@ Both single-dash (`-sec`) and double-dash (`--sec`) styles are accepted.
 - [Simplex](#simplex) (19 parameters)
 - [Barrier](#barrier) (3 parameters)
 - [Scaling](#scaling) (4 parameters)
-- [Output](#output) (24 parameters)
-- [I/O](#i/o) (39 parameters)
+- [Output](#output) (25 parameters)
+- [I/O](#i/o) (40 parameters)
 - [Parallelism](#parallelism) (1 parameters)
 - [General](#general) (52 parameters)
 - [LP Reoptimization](#lp-reoptimization) (3 parameters)
@@ -39,7 +39,7 @@ Both single-dash (`-sec`) and double-dash (`--sec`) styles are accepted.
 
 Maximum amount of memory to use during branch and bound
 
-This limits the resident memory this process may use once branch and bound has started; the search is stopped (much like hitting the node or time limit) if it is exceeded. It is not checked outside of branch and bound (e.g. during preprocessing or the initial LP solve). Accepts a plain number of bytes, or a number followed by a unit suffix: b (bytes, the default), k or kb (KiB), m or mb (MiB), g or gb (GiB), t or tb (TiB) -- e.g. '10gb' or '500m'. The keywords 'unlimited', 'off' and 'none' disable the check, and 'all' explicitly requests the default of using all installed physical memory as the limit. By default, the limit is the total physical memory installed on the machine (i.e. 'all the memory'), if it can be determined; otherwise the check is disabled by default.
+This limits the resident memory this process may use once branch and bound has started; the search is stopped (much like hitting the node or time limit) if a periodic check finds it exceeded. Memory use can exceed the limit between checks. It is not checked outside of branch and bound (e.g. during preprocessing or the initial LP solve). Accepts a plain number of bytes, or a number followed by a unit suffix: b (bytes, the default), k or kb (KiB), m or mb (MiB), g or gb (GiB), t or tb (TiB) -- e.g. '10gb' or '500m'. The keywords 'unlimited', 'off' and 'none' disable the check, and 'all' explicitly requests the default of using all installed physical memory as the limit. By default, the limit is the total physical memory installed on the machine (i.e. 'all the memory'), if it can be determined; otherwise the check is disabled by default.
 
 ### `-allowableGap`
 
@@ -121,11 +121,17 @@ Run clique strengthening on the loaded model
 
 Immediately builds the conflict graph of the currently loaded model and strengthens set-packing/partitioning cliques against it (extending/dominating constraints) in place, without resolving the LP afterwards. Previously only reachable indirectly through -solve's automatic preRootLPStrenghtening phase; exposed here so it can be triggered manually, mirroring doBoundPropagation. After running, use writeModel to save the strengthened problem.
 
+### `-doStrengthening`
+
+Apply pre-root strengthening without solving an LP
+
+Applies the enabled bound propagation, clique strengthening, coefficient strengthening, pre-root knapsack cuts and row reductions in place. Rows may be deleted or merged; column indices are preserved. No LP is solved. The individual steps are controlled by their usual parameters; preRootLPStrenghtening controls only automatic strengthening during solve.
+
 ### `-coefStrengthening`
 
 Whether to tighten oversized integer coefficients before the root LP
 
-When on (the default), the last step of the pre-root-LP strengthening phase shrinks integer coefficients that are larger than their row's slack, adjusting the right-hand side to compensate. This is the classic "big-M" strengthening: the LP relaxation gets tighter while the integer-feasible set is unchanged. It needs no LP information and removes no variable, so it runs before the first relaxation is solved and leaves the model callbacks see intact. Requires -preRootLPStrenghtening to be on (or one of the LP-only commands, which run the phase unconditionally).
+When on (the default), the pre-root-LP strengthening phase shrinks integer coefficients that are larger than their row's slack, adjusting the right-hand side to compensate. This is the classic "big-M" strengthening: the LP relaxation gets tighter while the integer-feasible set is unchanged. It needs no LP information and removes no variable, so it runs before the first relaxation is solved and leaves the model callbacks see intact. Requires -preRootLPStrenghtening to be on for -solve. LP-only commands run this phase only when -rowReductions force is set.
 
 **Values:** `off`, `on` (default: `on`)
 
@@ -145,11 +151,19 @@ When on, preprocessing ends with a table of wall-clock time per phase (presolve,
 
 **Values:** `off`, `on` (default: `off`)
 
+### `-preRootKnapsackCuts`
+
+Generate lifted knapsack covers before the first root LP
+
+Off by default. Generate LP-independent lifted covers from one-sided binary knapsack rows after coefficient strengthening. The cuts preserve the integer-feasible set and are added before the initial MIP relaxation. The deterministic work-limited pass can run past the overall time limit once started. Requires -preRootLPStrenghtening on. LP-only actions do not add these cuts unless -rowReductions force is also set.
+
+**Values:** `off`, `on` (default: `off`)
+
 ### `-rowReductions`
 
 Whether to remove redundant rows before the root LP
 
-When on (the default), the pre-root-LP strengthening phase removes rows that cannot constrain the problem: rows all of whose columns are fixed, and rows that are duplicates or scalar multiples of another row (the survivor inherits the intersection of the two rows' bounds). Candidates are found with a scale-invariant row hash, so the cost is one pass over the nonzeros plus one sort of the rows, and every candidate pair is verified coefficient by coefficient before anything is deleted. The smaller model is then seen by the root LP, the conflict graph and every cut round. Unlike the phase's other steps this one applies to MIPs only: it deletes rows, a deleted row has no dual value, and there is no postsolve at this point to recover one. Cbc reports no duals for a MIP, so this is free on the branch-and-bound path, but it is skipped for the LP-only commands (-solveContinuous, -dualSimplex, -primalSimplex, -barrier) unless this parameter is set to force. force: like on, but also removes rows on the LP-only commands, so that e.g. -initialSolve solves exactly the LP the branch-and-bound root sees (useful for benchmarking root LP methods); dual values are then not available for removed rows. Requires -preRootLPStrenghtening to be on for -solve.
+When on (the default), the pre-root-LP strengthening phase removes rows that cannot constrain the problem: rows all of whose columns are fixed, and rows that are duplicates or scalar multiples of another row (the survivor inherits the intersection of the two rows' bounds). Candidates are found with a scale-invariant row hash, so the cost is one pass over the nonzeros plus one sort of the rows, and every candidate pair is verified coefficient by coefficient before anything is deleted. The smaller model is then seen by the root LP and subsequent cut rounds. Unlike the phase's other steps this one applies to MIPs only: it deletes rows, a deleted row has no dual value, and there is no postsolve at this point to recover one. Cbc reports no duals for a MIP, so this is free on the branch-and-bound path, but it is skipped for the LP-only commands (-solveContinuous, -dualSimplex, -primalSimplex, -barrier) unless this parameter is set to force. force: like on, but also removes rows on the LP-only commands, so that e.g. -initialSolve solves exactly the LP the branch-and-bound root sees (useful for benchmarking root LP methods); dual values are then not available for removed rows. Requires -preRootLPStrenghtening to be on for -solve.
 
 **Values:** `off`, `on`, `force` (default: `on`)
 
@@ -212,7 +226,7 @@ Format aabbcccc -
  
      Now aa 99 has special meaning i.e. just one simple presolve.
 
-**Range:** 0 to INT_MAX (default: 7)
+**Range:** 0 to INT_MAX (default: 518)
 
 ### `-fixOnDj`
 
@@ -242,7 +256,7 @@ Immediately runs bound propagation on the currently loaded model, applying bound
 
 Whether to run the pre-root-LP strengthening phase before -solve
 
-When on (the default), the first step of -solve/BAB runs bound propagation and, if configured, clique strengthening "before" on the model, ahead of the root LP relaxation solve. Turning this off skips the whole phase in one shot -- the individual sub-steps can still be controlled independently via -boundPropLevel/-singletonBounds and -clqStrengthening.
+When on (the default), -solve/BAB runs bound propagation, clique strengthening, coefficient strengthening, optional knapsack covers, and row reductions, in that order, ahead of the root LP relaxation. Individual steps can be controlled through their parameters. Turning this off skips the whole phase for -solve.
 
 **Values:** `off`, `on` (default: `on`)
 
@@ -339,8 +353,9 @@ One may want to increase this tolerance if presolve says the problem is infeasib
 Whether to use clique cuts
 
 This switches on clique cuts (either at root or in entire tree). An improved version of the Bron-Kerbosch algorithm is used to separate cliques.
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
-**Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `onglobal` (default: `ifmove`)
+**Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `onglobal` (default: `root`)
 
 ### `-cutsOnOff`
 
@@ -354,8 +369,9 @@ This can be used to switch on or off all cuts (apart from Reduce and Split).  Th
 
 Whether to use Flow Cover cuts
 
-Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglFlowCover
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `onglobal` (default: `ifmove`)
 
@@ -363,8 +379,9 @@ Value 'on' enables the cut generator and CBC will try it in the branch and cut t
 
 Whether to use alternative Gomory cuts
 
-Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  This version is by Giacomo Nannicini and may be more robust than gomoryCuts.
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `endonly`, `long`, `longroot`, `longifmove`, `forcelongon`, `longendonly` (default: `root`)
 
@@ -372,8 +389,9 @@ Value 'on' enables the cut generator and CBC will try it in the branch and cut t
 
 Whether to use Gomory cuts
 
-The original cuts - beware of imitations!  Having gone out of favor, they are now more fashionable as LP solvers are more robust and they interact well with other cuts.  They will almost always give cuts (although in this executable they are limited as to number of variables in cut).  However the cuts may be dense so it is worth experimenting (Long allows any length). Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+The original cuts - beware of imitations!  Having gone out of favor, they are now more fashionable as LP solvers are more robust and they interact well with other cuts.  They will almost always give cuts (although in this executable they are limited as to number of variables in cut).  However the cuts may be dense so it is worth experimenting (Long allows any length). Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglGomory
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `forceandglobal`, `forcelongon`, `onglobal`, `longer`, `shorter` (default: `ifmove`)
 
@@ -389,8 +407,9 @@ Strengthens rows shaped like x1 + x2 + ... + xk <= M*y (all binary; typically mo
 
 Whether to use Knapsack cuts
 
-Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglKnapsackCover
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `forceandglobal`, `onglobal` (default: `ifmove`)
 
@@ -406,8 +425,9 @@ This is a gross simplification of 'A Relax-and-Cut Framework for Gomory's Mixed-
 
 Whether to use lift-and-project cuts
 
-These cuts may be expensive to compute. Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+These cuts may be expensive to compute. Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglLandP
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `iflongon` (default: `root`)
 
@@ -423,8 +443,9 @@ This is a Lagrangean relaxation for Twomir cuts.  See lagomoryCuts for descripti
 
 Whether to use Mixed Integer Rounding cuts
 
-Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglMixedIntegerRounding2
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `onglobal` (default: `ifmove`)
 
@@ -433,6 +454,7 @@ Value 'on' enables the cut generator and CBC will try it in the branch and cut t
 Whether to use odd wheel cuts
 
 This switches on odd-wheel inequalities (either at root or in entire tree).
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `onglobal` (default: `ifmove`)
 
@@ -441,6 +463,7 @@ This switches on odd-wheel inequalities (either at root or in entire tree).
 Whether to use Probing cuts
 
 Value 'forceOnBut' turns on probing and forces CBC to do probing at every node, but does only probing, not strengthening etc. Value 'strong' forces CBC to strongly do probing at every node, that is, also when CBC would usually turn it off because it hasn't found something. Value 'forceonbutstrong' is like 'forceonstrong', but does only probing (column fixing) and turns off row strengthening, so the matrix will not change inside the branch and bound.Reference: https://github.com/coin-or/Cgl/wiki/CglProbing
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `forceonbut`, `forceonbutstrong`, `forceonglobal`, `forceonstrong`, `onglobal`, `strongroot` (default: `ifmove`)
 
@@ -448,8 +471,9 @@ Value 'forceOnBut' turns on probing and forces CBC to do probing at every node, 
 
 Whether to use Reduce-and-Split cuts
 
-These cuts may be expensive to generate. Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+These cuts may be expensive to generate. Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglRedSplit
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon` (default: `off`)
 
@@ -458,6 +482,7 @@ These cuts may be expensive to generate. Value 'on' enables the cut generator an
 Whether to use Reduce-and-Split cuts - style 2
 
 This switches on reduce and split cuts (either at root or in entire tree). This version is by Giacomo Nannicini based on Francois Margot's version. Standard setting only uses rows in tableau <= 256, long uses all. These cuts may be expensive to generate. See option cuts for more information on the possible values.
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `longon`, `longroot` (default: `root`)
 
@@ -465,7 +490,7 @@ This switches on reduce and split cuts (either at root or in entire tree). This 
 
 Whether to use Residual Capacity cuts
 
-Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglResidualCapacity
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon` (default: `off`)
@@ -474,8 +499,9 @@ Value 'on' enables the cut generator and CBC will try it in the branch and cut t
 
 Whether to use Two phase Mixed Integer Rounding cuts
 
-Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  Reference: https://github.com/coin-or/Cgl/wiki/CglTwomir
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `forceandglobal`, `forcelongon`, `onglobal` (default: `ifmove`)
 
@@ -483,8 +509,9 @@ Value 'on' enables the cut generator and CBC will try it in the branch and cut t
 
 Whether to use zero half cuts
 
-Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node. Value 'auto' (the default) keeps the built-in setting unless autoTuneCuts recognises the problem class and picks a better one; any value given explicitly always overrides the automatic choice.
+Value 'on' enables the cut generator and CBC will try it in the branch and cut tree (see cutDepth on how to fine tune the behavior). Value 'root' lets CBC run the cut generator generate only at the root node. Value 'ifmove' lets CBC use the cut generator in the tree if it looks as if it is doing some good and moves the objective value. Value 'forceon' turns on the cut generator and forces CBC to use it at every node.
  This implementation was written by Alberto Caprara.
+If this parameter is not given, or is given as 'auto', CBC uses the default setting unless autoTuneCuts recognises the problem class and picks a better one; a value given explicitly always overrides the automatic choice.
 
 **Values:** `off`, `on`, `root`, `ifmove`, `forceon`, `onglobal` (default: `ifmove`)
 
@@ -519,6 +546,22 @@ Whether to auto-tune cut generators based on problem class
 When on, CBC analyzes instance features to classify the problem (pure set partitioning, set packing, set covering, mixed SPP, etc.) and tailors cut generator selection, effort, and filtering automatically, disabling ineffective generators that waste time. Only parameters still at 'auto' (the default of the individual cut generators, e.g. gomoryCuts, cliqueCuts, zeroHalfCuts, ...) are changed; anything set explicitly, including 'gomoryCuts ifmove', is never touched. The class found and each parameter changed are logged. See problemClass to force a class, and cutPassRatio/minDropRatio to scale effort relative to the resolved values.
 
 **Values:** `off`, `on` (default: `on`)
+
+### `-knapsackExtraCuts`
+
+Whether to add experimental root knapsack cuts
+
+When on, the existing knapsack separator also searches ratio-greedy covers and applies Souli and Gu-Nemhauser-Savelsbergh lifting at the root. The existing knapsackCuts setting controls its scheduling and can disable it entirely. Off by default; this option is experimental.
+
+**Values:** `off`, `on` (default: `off`)
+
+### `-knapsackConflict`
+
+Conflict-aware knapsack cover separation
+
+Groups knapsack items whose literals (variables or complements) form a clique of the conflict graph into one virtual item, with the weight of its lightest item, and separates lifted covers of the aggregated knapsack (cover by disjoint cliques cuts). post: groups seeded by a greedy cover; pre: groups formed by decreasing LP value, with knapsackConflictTol as maximum relative weight spread and then with the looser spreads 0.5, 2 and any; both: post and pre. Requires the conflict graph (see cgraph).
+
+**Values:** `off`, `post`, `pre`, `both` (default: `off`)
 
 ### `-problemClass`
 
@@ -570,6 +613,14 @@ The default is 4 passes at each node, stopping early once the objective stops dr
 
 **Range:** -INT_MAX to INT_MAX (default: 4)
 
+### `-stopCutsDepth`
+
+Depth in the tree at which nodes stop getting cut passes
+
+0, the default, sets no limit: tree nodes get the passes that passTreeCuts allows at every depth, as in Cbc 2.10. A value n > 0 limits nodes that would get more than one pass: those at depths 1 to n-1 get one pass and those at depth n or more get none. The root is not affected. Earlier versions of master had n = 6 compiled in.
+
+**Range:** 0 to INT_MAX (default: 0)
+
 ### `-rootCutDropPatience`
 
 Consecutive below-minDrop rounds before stopping root cuts
@@ -582,7 +633,7 @@ The default 2 requires two consecutive weak rounds; 1 restores the previous stop
 
 Root cut score: legacy, efficacy or sparse efficacy
 
-Root-only selection score (default 1). 0 preserves legacy fitness; 1 uses violation divided by the coefficient Euclidean norm; 2 also divides by total cut nonzeros. Modes 3 and 4 use the scores of 1 and 2 respectively but omit the best-per-column contest. All apply cutFilterMaxParallelism greedily in score order. Ranged, equality and mandatory cuts are retained. No tree/subproblem change.
+Root-only selection score (default 1). 0 preserves legacy fitness, which only the per-generator filters use, so it also sets rootCutFilterScope to 0; 1 uses violation divided by the coefficient Euclidean norm; 2 also divides by total cut nonzeros. Modes 3 and 4 use the scores of 1 and 2 respectively but omit the best-per-column contest. All apply cutFilterMaxParallelism greedily in score order. Ranged, equality and mandatory cuts are retained. No tree/subproblem change.
 
 **Range:** 0 to 4 (default: 1)
 
@@ -590,7 +641,7 @@ Root-only selection score (default 1). 0 preserves legacy fitness; 1 uses violat
 
 Root selection: 0 local, 1 global, 2 both
 
-Combined-round selection using rootCutFilterScore (default 1: global). Score must be nonzero for global selection; 0 restores the per-generator filters only. Mode 1 bypasses the generic per-generator filter at root; mode 2 retains it. Generator-internal filters remain active. Mandatory/branch cuts are protected. Existing cutFilter eligibility and parallelism settings apply. Tree and subproblem selection are unchanged.
+Combined-round selection using rootCutFilterScore (default 1: global). Global selection needs a nonzero score: with rootCutFilterScore 0, scope 0 is used. 0 restores the per-generator filters only. Mode 1 bypasses the generic per-generator filter at root; mode 2 retains it. Generator-internal filters remain active. Mandatory/branch cuts are protected. Existing cutFilter eligibility and parallelism settings apply. Tree and subproblem selection are unchanged.
 
 **Range:** 0 to 2 (default: 1)
 
@@ -874,6 +925,22 @@ Scales the minimum drop threshold by this factor (e.g. 0.5 lowers minDrop to all
 
 **Range:** 0 to 10000000000 (default: 1)
 
+### `-knapsackConflictTol`
+
+Weight tolerance for conflict-aware knapsack groups
+
+Maximum relative weight spread (max/min - 1) of a group formed by knapsackConflict pre. 0 groups only equal weights.
+
+**Range:** 0 to 10000000000 (default: 0)
+
+### `-knapsackConflictMinRootGain`
+
+Minimum root bound gain for tree conflict separation
+
+If positive and the total root-cut bound improvement divided by max(1, abs(initial root bound)) is smaller than this value, disable conflict-aware knapsack separation in the tree. Ordinary knapsack cuts are unaffected. 0 disables this safeguard.
+
+**Range:** 0 to 10000000000 (default: 0)
+
 ### `-passCuts`
 
 Number of cut passes at root node
@@ -1026,7 +1093,7 @@ Whether to use local tree search
 
 This switches on a local search algorithm when a solution is found.  This is from Fischetti and Lodi and is not really a heuristic although it can be used as one. When used from this program it has limited functionality.
 
-**Values:** `off`, `on`, `10`, `100`, `300` (default: `off`)
+**Values:** `off`, `on` (default: `off`)
 
 #### `-proximitySearch`
 
@@ -1074,6 +1141,18 @@ This heuristic does branch and cut on the problem given by fixing variables whic
 
 ### General Heuristic Settings
 
+#### `-doSppGrasp`
+
+Run SppGrasp without solving an LP
+
+Runs SppGrasp on the current model and keeps any validated improving integer solution as an incumbent for a later solve. This does not prove optimality. Configure its effort with sppGraspIterations, sppGraspWork, sppGraspNoImprove and sppGraspTime; use threads and sppGraspThreads for parallel restarts.
+
+#### `-sppGraspTuningProfile`
+
+Experimental conditional SppGrasp parameter file
+
+A plain text file of benchmark-option-name value pairs, one per line. Only forced-free active models with at least 50% real private-column coverage receive these parameters. Lower-coverage or unsupported active models retain the current legacy/user settings; they are not disabled. Artificial columns do not count. Existing explicit SppGrasp parameter overrides take precedence. No profile is loaded by default. This does not change SppGrasp ON/OFF, FPump settings or global time/node limits.
+
 #### `-feasibilityJump`
 
 Whether to use the Feasibility Jump heuristic
@@ -1090,6 +1169,14 @@ This can be used to switch on or off all heuristics.  Then you can set individua
 
 **Values:** `off`, `on`, `both`, `before` (default: `on`)
 
+#### `-sppGrasp`
+
+Whether to use the set partitioning slack GRASP heuristic
+
+The default auto mode enables the heuristic subject to its structural applicability checks, with 500 million counted work units per call and the feasibility pump retained by default. On is an alias for auto; off disables it. Explicit sppGraspWork, sppGraspFpump and feasibilityPump settings override these defaults. Applies to supported set partitioning/packing structure (binary variables, 0-1 coefficients, rows sum x = 1 or sum x <= 1), using native singleton slacks or automatic artificial slacks as controlled by sppGraspArtificial. A greedy construction guided by the LP solution followed by local search and a large neighbourhood search around rows left to their slacks builds good solutions in seconds. It runs on the original model, before preprocessing (which usually destroys the structure), and its solution is passed on as incumbent. See also sppGraspTime and sppGraspNoImprove.Value 'on' means to use the heuristic in each node of the tree, i.e. after preprocessing. Value 'before' means use the heuristic only if option doHeuristics is used. Value 'both' means to use the heuristic if option doHeuristics is used and during solve.
+
+**Values:** `off`, `auto`, `on`, `both`, `before` (default: `auto`)
+
 #### `-doHeuristic`
 
 Do heuristics before any preprocessing
@@ -1105,6 +1192,48 @@ Whether to use given solution as crash for BAB
 If on then tries to branch to solution given by AMPL or priorities file.
 
 **Values:** `off`, `on` (default: `off`)
+
+#### `-sppGraspRootKeepOriginal`
+
+Keep the original-model SppGrasp call before an experimental root sequence
+
+Experimental. When on, retain the pre-preprocessing SppGrasp call even when sppGraspRootSequence requests an explicit root order. The ordered root calls still run afterward. Default off preserves the existing experimental sequence behavior.
+
+**Values:** `off`, `on` (default: `off`)
+
+#### `-sppGraspFpump`
+
+Feasibility Pump policy when SppGrasp applies
+
+auto: restore the historical behavior (switch FPump off for native singleton-slack SPP unless explicitly set by the user).
+  on (default): keep the configured FPump setting; do not disable it automatically.
+  after: disable FPump only after original-model SppGrasp returns a real-feasible improving solution. Explicit -feas always takes precedence.
+
+**Values:** `auto`, `on`, `after` (default: `on`)
+
+#### `-sppGraspRootSequence`
+
+Experimental root ordering for SppGrasp and FPump
+
+legacy: preserve the original-model SppGrasp path and existing FPump policy.
+  spp-fpump: at root, try SppGrasp, then FPump even if a solution exists.
+  spp-fpump-if-no-feasible: at root, try SppGrasp, then FPump only if no feasible incumbent exists.
+  fpump-spp: at root, try FPump first, then SppGrasp seeded from the best incumbent, if any.
+  fpump-spp-guide: like fpump-spp, but if no incumbent exists, use FPump's retained least-fractional rounded attempt as a soft SppGrasp LP-value guide only when its source LP point was less fractional than the captured root LP point.
+  spp-fpump-staged: run a short original-model SppGrasp pass, let the root LP/cuts and configured FPump calls proceed, then run one SppGrasp improvement pass after root cuts using the remaining sppGraspWork budget.
+  spp-fpump-upfront: cap the original-model pass at sppGraspWork and do not register another root SppGrasp call.
+  spp-fpump-short: cap the original-model pass at the configured sppGraspStageFirstPercent share and do not register another root SppGrasp call.
+The staged, upfront, and short-effort modes keep the original-model pass; other explicit root orderings skip it unless -sppGraspRootKeepOriginal is on. Explicit -feas settings are honored.
+
+**Values:** `legacy`, `spp-fpump`, `spp-fpump-if-no-feasible`, `fpump-spp`, `fpump-spp-guide`, `spp-fpump-staged`, `spp-fpump-upfront`, `spp-fpump-short` (default: `legacy`)
+
+#### `-sppGraspNativePreLp`
+
+Automatically try a strictly private singleton solution before the initial LP
+
+Default auto: for supported binary minimization models, try a deterministic real-singleton completion before the initial LP. Every partitioning row must have an available column private across ALL active constraints. Validate every actual row, bound and integer value before accepting. No LP solve, artificial variables, GRASP or LNS are used in this pass. Its time counts toward the solve limit; an accepted incumbent survives an initial-LP timeout. Existing search settings are unchanged. Requires sppGrasp auto or on; custom callbacks, event handlers, cut generators, SOS/noninteger objects, pending MIP starts/hot starts, maximization and nonlegacy root sequences are conservatively skipped. Off disables completion; on is an alias for auto with the same safety checks, never a force-through override. Log level 2 reports skip reasons.
+
+**Values:** `off`, `on`, `auto` (default: `auto`)
 
 #### `-rinsSchedule`
 
@@ -1267,6 +1396,54 @@ Simplex iteration limit for a dive at the root
 Each diving heuristic stops a dive at the root after this many simplex iterations. The default, auto, uses max(40000, 8*rows+4*columns) of the preprocessed problem. Not applied with rootHeurSchedule. The value used is logged.
 
 **Range:** 0 to INT_MAX (default: auto)
+
+#### `-sppGraspNoImprove`
+
+LNS iterations without improvement before sppGrasp stops
+
+Each call of the sppGrasp heuristic stops its large neighbourhood search after this many iterations without a new best solution (or on sppGraspWork). 0 means no limit.
+
+**Range:** 0 to INT_MAX (default: 1000)
+
+#### `-sppGraspIterations`
+
+Maximum LNS iterations per standalone SppGrasp restart
+
+Limits the standalone doSppGrasp action. Each restart can perform at most this many LNS iterations; the work, no-improvement and time limits can stop it earlier.
+
+**Range:** 0 to INT_MAX (default: 2147483647)
+
+#### `-sppGraspDestroyRows`
+
+Initial number of rows destroyed by sppGrasp LNS
+
+The legacy default is 5; decrease this for a smaller starting neighborhood.
+
+**Range:** 1 to INT_MAX (default: 5)
+
+#### `-sppGraspStall`
+
+SppGrasp LNS iterations before destroy size grows
+
+Experimental neighborhood control. 0 disables stall-based growth; the legacy default is 200.
+
+**Range:** 0 to INT_MAX (default: 200)
+
+#### `-sppGraspStageFirstPercent`
+
+Share of sppGraspWork allocated to the initial staged pass
+
+Used by spp-fpump-short and spp-fpump-staged. The staged mode makes the remaining work budget available to one post-cuts SppGrasp pass.
+
+**Range:** 1 to 99 (default: 25)
+
+#### `-sppGraspThreads`
+
+Maximum concurrent SppGrasp restarts at root
+
+1 (default) runs one search. 0 uses all configured CBC threads; larger values cap the number of restarts by the CBC thread count. This applies only at root, outside other parallel heuristic batches. The best real-feasible result is returned. The regular work limit applies to each restart; an explicit total-work budget is shared.
+
+**Range:** 0 to INT_MAX (default: 1)
 
 #### `-rinsEvery`
 
@@ -1473,6 +1650,62 @@ Maximum fractional distance for RINS close-fixing fallback
 When the standard RINS fix-count threshold (>20%% of integers must agree between LP and best solution) is not met, integer variables whose current LP value is within this distance of the corresponding best-solution integer value are sorted by closeness and greedily fixed (closest first) until the threshold is satisfied. A value of 0.0 disables the fallback. Default: 0.4. Typical useful values: 0.2-0.5.
 
 **Range:** 0 to 0.5 (default: 0.4)
+
+#### `-sppGraspTime`
+
+Safety time limit per call of the sppGrasp heuristic
+
+Each call of the set partitioning slack GRASP heuristic (see sppGrasp) stops on sppGraspWork or sppGraspNoImprove, which are deterministic; this time limit (seconds) is only a safety net and makes the result depend on the machine when it is reached. The heuristic runs on the original model after the root LP, before preprocessing, and (when the preprocessed model keeps the structure) again at the root of branch and bound, starting from the incumbent.
+
+**Range:** 0 to 10000000000 (default: 60)
+
+#### `-sppGraspWork`
+
+Work limit per call of the sppGrasp heuristic
+
+Deterministic budget of each call of the sppGrasp heuristic, in millions of basic operations (mostly matrix entries visited); roughly 500-1000 per second on a current machine. 0 means no limit. See also sppGraspNoImprove and sppGraspTime.
+
+**Range:** 0 to 10000000000 (default: 500)
+
+#### `-sppGraspArtificial`
+
+Artificial slack penalty factor of the sppGrasp heuristic
+
+Lets the sppGrasp heuristic run on set partitioning/packing problems where some partitioning rows have no singleton (slack) column: it adds temporary artificial slacks to those rows, costing the row's most expensive column plus (this factor - 1) times the largest cost, and multiplies that penalty while the best solution still uses one. Only solutions without artificials are kept. The feasibility pump stays on for these problems. 0 switches this off.
+
+**Range:** 0 to 10000000000 (default: 1.1)
+
+#### `-sppGraspDestroyGrow`
+
+Probability of growing sppGrasp destroy size
+
+Experimental neighborhood control. At each LNS iteration, the destroyed-row count may geometrically grow up to its maximum. The legacy default is 0.
+
+**Range:** 0 to 1 (default: 0)
+
+#### `-sppGraspRelatedRows`
+
+Probability of selecting related sppGrasp rows
+
+Experimental neighborhood control. Related rows are drawn from rows freed by earlier seeds in the same LNS iteration. The legacy default is 0.
+
+**Range:** 0 to 1 (default: 0)
+
+#### `-sppGraspRealStallWork`
+
+SppGrasp work without a better real-feasible solution
+
+Optional deterministic continuation gate, in millions of work units. After SppGrasp has found a real-feasible solution, stop its LNS call when this much work has elapsed without a better real-feasible incumbent. A missing real solution never triggers this gate; sppGraspWork and sppGraspNoImprove remain independent safety limits. 0 disables the gate (default).
+
+**Range:** 0 to 10000000000 (default: 0)
+
+#### `-sppGraspMinNativeCoverage`
+
+Minimum fraction of partitioning rows with native private columns
+
+Experimental opt-in structural activation policy. 0 preserves legacy behavior (default). A positive threshold is checked separately on the original model and the current active root/cut model, after bounds and complement normalization. Only usable real degree-one columns count; artificial columns never count. Forced columns conservatively fail the gate. 1 requires full native coverage; 0.5 requires at least half. Skipped SppGrasp does not automatically suppress feasibility pump. Explicit sppGrasp off and feas on/off remain respected.
+
+**Range:** 0 to 1 (default: 0)
 
 #### `-rinsDecay`
 
@@ -1884,14 +2117,14 @@ For some problems, cut generators and general branching work better if the probl
 Which LP algorithm to use for the initial LP relaxation solve
 
 Controls which LP algorithm is used when -solve or -initialSolve triggers the root LP relaxation.
-  dual:      dual simplex.
+  dual:      dual simplex. (default)
   primal:    primal simplex.
   barrier:   interior-point (barrier) method.
   racing:    opportunistic parallel LP racing -- multiple LP method configurations are run in parallel threads and the first to reach optimality wins. Two threads race dual simplex (perturbation 72) against primal with 50 Idiot crash passes (perturbation 50). Three or more threads add barrier with native Cholesky and crossover; at most three LP workers run. Requires at least 2 threads (-threads).
-  recommend: ML-based per-instance recommendation of a single LP method/configuration, using a classifier trained on instance features (see CbcLpParamScorer) to pick the settings expected to solve fastest. Runs sequentially.
-  auto:      picks racing when running in parallel (threads >= 2) or recommend when running sequentially (threads == 1). (default)
+  recommend: sequential feature-based selection using four ordered primal/Idiot exceptions and dual simplex with perturbation 72 otherwise (see CbcLpParamScorer). These settings apply only to the initial LP; reoptMethod/reoptPertValue/reoptPresolve control later resolves.
+  auto:      picks racing when running in parallel (threads >= 2) or recommend when fewer than two threads are available.
 
-**Values:** `dual`, `primal`, `barrier`, `auto`, `racing`, `recommend` (default: `auto`)
+**Values:** `dual`, `primal`, `barrier`, `auto`, `racing`, `recommend` (default: `dual`)
 
 ### `-maxSavedSolutions`
 
@@ -2007,11 +2240,11 @@ The default is minimize - use 'direction maximize' for maximization.
 
 ### `-vector`
 
-Try and use vector instructions in simplex
+Whether to use vector? Form of matrix in simplex
 
-At present only for Intel architectures - but could be extended. Uses avx2 or avx512 instructions. Uses different storage for matrix - can be of benefit without instruction set on some problems. I may add pool to switch on a pool matrix
+If this is on ClpPackedMatrix uses extra column copy in odd format.
 
-**Values:** `off`, `on`, `ones` (default: `off`)
+**Values:** `off`, `on` (default: `off`)
 
 ### `-decompose`
 
@@ -2025,9 +2258,9 @@ Whether to try decomposition
 
 Solves dual reformulation
 
-Don't even think about it.
+Solve the dual reformulation of the LP and map the solution back. 0 = off, 1 = on, 2 = on without the primal clean-up, 4 = for model export only. `auto' (default, same as 3) decides from the instance: barrier dualizes when rows >= 1.5*cols (the Cholesky factor is then cols x cols instead of rows x rows); simplex methods dualize only very tall models (rows >= 50000 and 5*cols <= rows). Any explicit value overrides the automatic choice.
 
-**Range:** 0 to 4 (default: 0)
+**Range:** 0 to 4 (default: auto)
 
 ### `-randomSeed`
 
@@ -2397,9 +2630,9 @@ A dual bound row is appended to the progressCsv file only if the bound improved 
 
 ### `-progressInterval`
 
-Seconds without a progress event before a heartbeat is sent
+Seconds without a progress event after which a heartbeat is sent
 
-The search-progress event (also the C callback Cbc_setProgressCallback) is always sent on a new incumbent and on a significant dual bound improvement (see progressMinChange). If neither happens for this many seconds, a heartbeat ("tick") is sent so consumers see the node count advance. Ticks are not written to progressCsv. 0 disables heartbeats. Default 1.
+The progress event (progressCsv, the C progress callbacks) fires on every incumbent and on every dual bound improvement of at least progressMinChange. If neither happens for this many seconds a heartbeat (source "tick") is sent, so a monitor sees the search is alive. Heartbeats are not written to the progressCsv file. 0 disables them. Default 1.
 
 **Range:** 0 to 10000000000 (default: 1)
 
@@ -2410,16 +2643,6 @@ Whether to flush print buffer
 Default is on, off switches on unbuffered output
 
 **Values:** `off`, `on` (default: `on`)
-
-### `-messages`
-
-Controls if Clpnnnn is printed
-
-The default behavior is to put out messages such as:
- Clp0005 2261  Objective 109.024 Primal infeas 944413 (758)
- but this program turns this off to make it look more friendly.  It can be useful to turn them back on if you want to be able to 'grep' for particular messages or if you intend to override the behavior of a particular message.
-
-**Values:** `off`, `on` (default: `off`)
 
 ### `-allCommands`
 
@@ -2443,6 +2666,16 @@ normal - nonzero column variables
  For non-integer problems 'integer' and 'special' act like 'normal'. Also see printMask for controlling output.
 
 **Values:** `normal`, `integer`, `special`, `rows`, `all`, `csv`, `bound!ranging`, `rhs!ranging`, `objective!ranging`, `stats`, `boundsint`, `boundsall`, `fixint`, `fixall` (default: `normal`)
+
+### `-messages`
+
+Controls if Clpnnnn is printed
+
+The default behavior is to put out messages such as:
+ Clp0005 2261  Objective 109.024 Primal infeas 944413 (758)
+ but this program turns this off to make it look more friendly.  It can be useful to turn them back on if you want to be able to 'grep' for particular messages or if you intend to override the behavior of a particular message.With new output - format is not active - but use oldStyle to get old style with more information if ypu need it. You may wish to set progressinterval to get enough information.
+
+**Values:** `off`, `on`, `old!Style` (default: `off`)
 
 ### `-cppGenerate`
 
@@ -2542,13 +2775,13 @@ To write best solution, just use writeSolution.  This prints next best (if exist
 
 writes solution to file (or stdout)
 
-This will write a primitive solution file to the file set by 'solFile'. The amount of output can be varied using 'printingOptions' or 'printMask'.
+This will write a primitive solution file to the file set by 'solFile'. The amount of output can be varied using 'printingOptions' or 'printMask'. The file name 'stdout' prints the solution instead, and 'stderr' prints it to standard error.
 
 ### `-solution`
 
 writes solution to file (or stdout) (synonym for writeSolution).
 
-This will write a primitive solution file to the file set by 'solFile'. The amount of output can be varied using 'printingOptions' or 'printMask'.
+This will write a primitive solution file to the file set by 'solFile'. The amount of output can be varied using 'printingOptions' or 'printMask'. The file name 'stdout' prints the solution instead, and 'stderr' prints it to standard error.
 
 ### `-writeSolBinary`
 
@@ -2803,7 +3036,7 @@ A generator in ifmove or root mode (or with a limited number of tries) is given 
 
 Root moments at which Feasibility Pump is allowed to run
 
-A string of single-letter codes for which root-processing moments Feasibility Pump may run at: 'L' pre-processed LP solution, before any cuts (the historical default); 'C' after root cut generation is finished; 'c' an intermediate round of cut generation. Combine letters to allow more than one, e.g. 'LC' to try both before and after cuts. Default is '' (unset), which reproduces the classic behavior controlled by pumpTune/moreTune's cryptic numeric encoding (root-before-cuts only, unless moreTune's '/1000' digit says otherwise). Setting this option takes over that decision entirely, in an intuitive way, instead of pumpTune/moreTune.
+A string of single-letter codes for which root-processing moments Feasibility Pump may run at: 'L' pre-processed LP solution, before any cuts (the historical default); 'C' after root cut generation is finished; 'c' an intermediate round of cut generation. Combine letters to allow more than one, e.g. 'LC' to try both before and after cuts. Default is '' (unset), which reproduces the classic behavior controlled by pumpTune/moreTune's cryptic numeric encoding (root-before-cuts only, unless moreTune's '/1000' digit says otherwise). The experimental SppGrasp root-sequence modes select 'LC' automatically unless this option is explicitly set, so an ordered FPump attempt can run after an incumbent exists; ordinary heuristic scheduling is unchanged. Setting this option takes over root placement entirely, instead of pumpTune/moreTune.
 
 ### `-jumpRootPlaces`
 
@@ -3134,68 +3367,33 @@ This exercises the unit test for clp and then solves the netlib test set using w
 
 ## LP Reoptimization
 
-These settings are independent of `lpMethod`, which selects the initial LP
-algorithm. They apply to ordinary `resolve()` calls in cut loops, node LPs and
-the C interface. Specialized strong-branching hot starts and fast fathoming
-retain their existing algorithms.
+See the [LP reoptimization guide](lp-reoptimization.md) for usage examples and API details.
 
 ### `-reoptMethod`
 
+LP algorithm for reoptimization after the initial LP
+
+Independent of lpMethod. Applies to ordinary resolve() calls, including cut-loop and node LPs and Cbc_resolve(), but not specialized strong-branching hot starts or fast fathoming.
+  auto: preserves existing algorithm hints and optimized simplex paths (normally dual, with primal used by some heuristics). This is the default.
+  dual/primal: starts from the current basis using the selected simplex algorithm, overriding algorithm hints. Numerical recovery may switch algorithms.
+  barrier: interior point with crossover to a new basis; does not warm-start the interior-point iteration from the simplex basis.
+  racing: races warm dual and primal simplex on basis-preserving clones. Requires at least 2 threads. No Idiot crash, Sprint or root-LP recommendation.
+Existing dualPivot, primalPivot, scaling, psi and tolerances still apply. Use reoptPertValue and reoptPresolve for phase-specific overrides.
+
 **Values:** `auto`, `dual`, `primal`, `barrier`, `racing` (default: `auto`)
-
-`auto` preserves existing algorithm hints and optimized simplex paths: normally
-dual simplex, with primal used by some heuristics. Explicit `dual` or `primal`
-overrides those hints but retains numerical-recovery fallbacks. Both start from
-the current basis. Adding columns typically preserves primal feasibility but
-invalidates dual feasibility, so `primal` can be useful for column generation;
-adding cuts or tightening bounds often favors `dual`.
-
-`barrier` runs interior point with crossover to a new basis; it does not
-warm-start the interior-point iteration from the simplex basis. `racing`
-requires at least two threads and races warm dual and primal simplex on clones.
-It does not use the initial LP's recommendation, Idiot crash or Sprint portfolio.
-Barrier and racing may be much more expensive than simplex on small node LPs.
 
 ### `-reoptPresolve`
 
-**Values:** `auto`, `off`, `on` (default: `auto`)
+Presolve for reoptimization
 
-`auto` inherits the existing resolve presolve hint, normally off. `off` reuses
-the model without presolve; `on` presolves each reoptimization and postsolves
-back to the original rows and columns, adding overhead and potentially losing
-warm-start benefits.
+auto: retain the existing resolve presolve hint (normally off). off: reuse the current model and basis without presolve. on: presolve each reoptimization and postsolve back to the original rows and columns; this adds overhead and can lose warm-start benefits.
+
+**Values:** `auto`, `off`, `on` (default: `auto`)
 
 ### `-reoptPertValue`
 
+Perturbation value for reoptimization only
+
+-1 (default): inherit the persistent pertValue setting, normally 50. Other values override perturbation on each ordinary resolve() without changing the initial LP settings. 100 disables perturbation. This override takes precedence over temporary resolve perturbation options.
+
 **Range:** -5000 to 102 (default: -1)
-
-`-1` inherits the persistent `pertValue`, normally 50. Other values override
-perturbation on every ordinary resolve without changing the initial LP.
-`100` disables perturbation. Existing pivot, scaling, PSI and tolerance options
-remain applicable.
-
-For example:
-
-```sh
-cbc model.mps -lpMethod dual -reoptMethod primal -reoptPertValue 100 -reoptPresolve off -solve
-```
-
-Programmatically, set `CbcSolver::parameters().setReoptMethod()`,
-`setReoptPertValue()` and `setReoptPresolve()` (the latter takes -1, 0 or 1).
-The normal solve pipeline installs these after the initial LP; callers driving
-an arbitrary solver can call `applyReoptimizationOptions()` explicitly.
-
-The C interface exposes `Cbc_setReoptMethod(model, REOPT_Primal)`. String
-parameters also work for both LP and MIP calls, including changing the settings
-between resolves:
-
-```c
-Cbc_setParameter(model, "reoptMethod", "primal");
-Cbc_setParameter(model, "reoptPertValue", "100");
-Cbc_setParameter(model, "reoptPresolve", "off");
-Cbc_resolve(model);
-```
-
-This string-parameter path can be used by Python-MIP bindings without binding a
-new function. `Cbc_setParam()` returns nonzero for invalid reoptimization values;
-invalid racing/thread combinations return -1 from the LP solve entry points.

@@ -88,6 +88,10 @@ def emit(version, topics, out):
 def emit_topic(topic, params, out):
     out.write(f"## {topic}\n\n")
 
+    if topic == "LP Reoptimization":
+        out.write("See the [LP reoptimization guide](lp-reoptimization.md) for "
+                  "usage examples and API details.\n\n")
+
     if topic == "Heuristics":
         emit_heuristics_topic(params, out)
         return

@@ -4475,7 +4475,6 @@ int CbcSolver::preprocess(
         }
       }
 #if CBC_USE_PAPILO
-      extern void zapPapilo(int pOptions, CglPreProcess *process);
       int pOptions = 0;
       int tune2 = preProcess_;
       // Convert to minimize if papilo

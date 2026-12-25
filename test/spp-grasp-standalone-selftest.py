@@ -4,6 +4,7 @@ import argparse
 import csv
 import gzip
 import importlib.util
+import math
 import os
 from pathlib import Path
 import random
@@ -98,17 +99,21 @@ def main():
                     assert "seed-objective " in result.stdout, result.stdout
             if args.capi_test:
                 seed_options = work / "seed-options.txt"
-                seed_options.write_text("randomCbcSeed 2\n")
+                seed_options.write_text(
+                    "-solve -solu ignored.sol -randomCbcSeed 2\n"
+                    "-solu=ignored-again.sol -basisOut ignored.bas -log 0\n"
+                )
                 env = os.environ.copy()
                 env["COIN_CBC_OPTIONS"] = str(seed_options)
                 result = subprocess.run(
                     [str(args.capi_test), "--seed-test", str(seed_problem),
                      "1", str(threads), "named",
                      "serial" if args.serial_build else "threaded"],
-                    env=env, capture_output=True, text=True, timeout=60, check=True)
+                    env=env, cwd=work, capture_output=True, text=True, timeout=60, check=True)
                 marker = [line for line in result.stdout.splitlines()
                           if line.startswith("seed-objective ")]
                 assert len(marker) == 1 and float(marker[0].split()[1]) == seed_run(2, threads)[0], result.stdout
+                assert not (work / "ignored.sol").exists()
 
         def run(options):
             result = subprocess.run(
@@ -138,7 +143,7 @@ def main():
             thread_options = (["-sppGraspThreads", "3"] if args.serial_build else
                               ["-threads", str(threads), "-sppGraspThreads", "0"])
             text = run([*common, *thread_options,
-                        "-strengthenModel", "-runSppGrasp", "-solu", str(solution)])
+                        "-doStrengthening", "-doSppGrasp", "-solu", str(solution)])
             assert "Row reductions: 1 rows removed" in text, text
             assert "iterations 0" in text, text
             assert "Stopped after SppGrasp" in solution.read_text(), text
@@ -150,12 +155,12 @@ def main():
         profile = work / "profile.params"
         profile.write_text("lns 50\n")
         text = run([*common, "-sppGraspTuningProfile", str(profile),
-                    "-strengthenModel", "-runSppGrasp"])
+                    "-doStrengthening", "-doSppGrasp"])
         assert "SppGrasp coverage tuning applied: stage standalone;" in text, text
         assert "iterations 0" in text, text
 
         after = work / "after-solve.sol"
-        run([*common, "-strengthenModel", "-runSppGrasp",
+        run([*common, "-doStrengthening", "-doSppGrasp",
              "-sec", "0", "-solve", "-solu", str(after)])
         read_solution(after)
 
@@ -170,6 +175,10 @@ def main():
             rows = {line.split()[1] for line in output.read_text().splitlines()[1:]
                     if len(line.split()) >= 2}
             assert {"R0", "R1", "R2"} <= rows, rows
+            for line in output.read_text().splitlines()[1:]:
+                fields = line.split()
+                if len(fields) >= 4:
+                    assert fields[-1].lower() == "nan", line
             if exported.exists():
                 exported_text = exported.read_text()
             else:
@@ -178,11 +187,43 @@ def main():
             exported_rows = exported_text.split("ROWS", 1)[1].split("COLUMNS", 1)[0]
             assert sum(1 for line in exported_rows.splitlines() if line.strip().startswith("E ")) == 2, exported_rows
 
+        unchanged = work / "unchanged-rows.sol"
+        run([*common, "-rowReductions", "off", "-doStrengthening", "-solve",
+             "-printingOptions", "all", "-solu", str(unchanged)])
+        duals = [float(line.split()[-1]) for line in unchanged.read_text().splitlines()[1:]
+                 if len(line.split()) >= 4]
+        assert duals and all(math.isfinite(value) for value in duals), duals
+
+        report = work / "original-rows-check.tsv"
+        run([*common, "-doStrengthening", "-initialSolve",
+             "-checkSolution", str(report)])
+        assert "lp_optimal\tunknown" in report.read_text(), report.read_text()
+        assert "largest_dual_error\tunavailable" in report.read_text(), report.read_text()
+
+        for alias in ("-strengthenModel", "-runSppGrasp"):
+            result = subprocess.run(
+                [str(args.cbc), str(problem), alias, "-quit"],
+                capture_output=True, text=True, timeout=30)
+            assert ("No match for" in result.stdout + result.stderr
+                    or "Unrecognized parameter" in result.stdout + result.stderr), result.stdout
+
         text = run(["-sppGraspIterations", "0", "-doSppGrasp",
                     "-sppGraspNativePreLp", "on", "-sppGrasp", "on",
+                    "-sppGraspTuningProfile", str(profile),
                     "-preprocess", "off", "-maxNodes", "0", "-solve"])
         assert "skipped: standalone SppGrasp already ran" in text, text
         assert "stage original" not in text, text
+        failed = subprocess.run(
+            [str(args.cbc), str(seed_problem), "-log", "2",
+             "-sppGraspTime", "0", "-doSppGrasp", "-sppGraspTime", "30",
+             "-sppGraspWork", ".01", "-sppGraspNativePreLp", "off",
+             "-sppGraspTuningProfile", str(profile), "-sppGrasp", "on",
+             "-preprocess", "off", "-maxNodes", "0", "-solve", "-quit"],
+            capture_output=True, text=True, timeout=60, check=True)
+        text = failed.stdout + failed.stderr
+        assert "SppGrasp skipped: time limit reached" in text, text
+        assert "skipped: standalone SppGrasp already ran" not in text, text
+        assert "SppGrasp coverage tuning applied: stage original;" in text, text
         root = subprocess.run(
             [str(args.cbc), str(HERE / "spp-grasp-progress-max-offset.mps"), "-log", "2",
              "-sppGraspIterations", "0", "-doSppGrasp", "-sppGraspNativePreLp", "on",
@@ -197,8 +238,8 @@ def main():
             thread_options = (["-sppGraspThreads", str(threads)] if args.serial_build else
                               ["-threads", str(threads), "-sppGraspThreads", str(threads)])
             text = run([*common, *thread_options,
-                        "-progressCsv", str(trace), "-strengthenModel",
-                        "-runSppGrasp", "-solu", str(solution)])
+                        "-progressCsv", str(trace), "-doStrengthening",
+                        "-doSppGrasp", "-solu", str(solution)])
             with trace.open() as stream:
                 rows = list(csv.DictReader(stream))
             assert rows[1]["source"] == "SppGraspStart", rows
@@ -222,7 +263,7 @@ def main():
         subprocess.run(
             [str(args.cbc), str(HERE / "spp-grasp-progress-max-offset.mps"), "-maximize",
              "-log", "0", "-sppGraspIterations", "0", "-progressCsv", str(max_trace),
-             "-runSppGrasp", "-sppGrasp", "off", "-preprocess", "off",
+             "-doSppGrasp", "-sppGrasp", "off", "-preprocess", "off",
              "-sec", "5", "-solve", "-quit"],
             capture_output=True, text=True, timeout=30, check=True)
         with max_trace.open() as stream:
@@ -250,7 +291,7 @@ def main():
         subprocess.run(
             [str(args.cbc), str(mixed), "-maximize", "-log", "0",
              "-sppGraspIterations", "0", "-sppGraspWork", ".01",
-             "-progressCsv", str(trace), "-runSppGrasp", "-mipstart", str(start),
+             "-progressCsv", str(trace), "-doSppGrasp", "-mipstart", str(start),
              "-sppGrasp", "off", "-heuristics", "off", "-cuts", "off",
              "-preprocess", "off", "-presolve", "off", "-maxNodes", "0",
              "-sec", "5", "-solve", "-solu", str(mixed_solution), "-quit"],
@@ -277,33 +318,39 @@ def main():
         result = subprocess.run(
             [str(args.cbc), str(HERE / "spp-grasp-progress-max-offset.mps"), "-maximize",
              "-log", "0", "-sppGraspIterations", "0", "-progressCsv", str(changed_trace),
-             "-runSppGrasp", "-minimize", "-sec", "0", "-solve", "-quit"],
+             "-doSppGrasp", "-minimize", "-sec", "0", "-solve", "-quit"],
             capture_output=True, text=True, timeout=30, check=True)
         with changed_trace.open() as stream:
             rows = list(csv.DictReader(stream))
-        assert "Standalone progress history discarded" in result.stderr, result.stderr
+        assert "Standalone progress history discarded" not in result.stdout + result.stderr
         assert all(row["source"] != "SppGrasp" for row in rows), rows
+        result = subprocess.run(
+            [str(args.cbc), str(HERE / "spp-grasp-progress-max-offset.mps"), "-maximize",
+             "-log", "1", "-sppGraspIterations", "0", "-progressCsv", str(changed_trace),
+             "-doSppGrasp", "-minimize", "-sec", "0", "-solve", "-quit"],
+            capture_output=True, text=True, timeout=30, check=True)
+        assert "Standalone progress history discarded" in result.stdout + result.stderr
 
         repeated_trace = work / "repeated-progress.csv"
         subprocess.run(
             [str(args.cbc), str(HERE / "spp-grasp-progress-max-offset.mps"), "-maximize",
              "-log", "0", "-sppGraspIterations", "0", "-progressCsv", str(repeated_trace),
-             "-runSppGrasp", "-sec", "0", "-solve", "-solve", "-quit"],
+             "-doSppGrasp", "-sec", "0", "-solve", "-solve", "-quit"],
             capture_output=True, text=True, timeout=30, check=True)
         with repeated_trace.open() as stream:
             rows = list(csv.DictReader(stream))
         assert all(row["source"] != "SppGrasp" for row in rows), rows
 
         missing = work / "no-solution.sol"
-        text = run([*common, "-sec", "0", "-runSppGrasp", "-solu", str(missing)])
+        text = run([*common, "-sec", "0", "-doSppGrasp", "-solu", str(missing)])
         assert "time limit reached" in text and not missing.exists(), text
 
-        text = run([*common, "-cutoff", "-100", "-runSppGrasp", "-solu", str(missing)])
+        text = run([*common, "-cutoff", "-100", "-doSppGrasp", "-solu", str(missing)])
         assert "did not produce an integer solution" in text and not missing.exists(), text
 
         text = run(["-boundPropLevel", "fixpoint", "-singletonBounds", "off",
                     "-clqstrengthen", "off", "-coefStrengthening", "off",
-                    "-rowReductions", "off", "-sec", "0", "-strengthenModel"])
+                    "-rowReductions", "off", "-sec", "0", "-doStrengthening"])
         assert "TIME LIMIT" in text, text
 
         fixtures.write_mps(problem, ["E", "E", "E"], [
@@ -313,7 +360,7 @@ def main():
         ])
         artificial_trace = work / "artificial-progress.csv"
         text = run(["-sppGraspArtificial", "1.1", "-sppGraspIterations", "20",
-                    "-progressCsv", str(artificial_trace), "-runSppGrasp"])
+                    "-progressCsv", str(artificial_trace), "-doSppGrasp"])
         assert "SppGrasp run result" in text, text
         with artificial_trace.open() as stream:
             rows = list(csv.DictReader(stream))
@@ -322,7 +369,7 @@ def main():
 
         fixtures.write_mps(problem, ["E"], [(1, [(0, 1)]), (1, [(0, 1)])],
                            rhs_values=[2])
-        text = run([*common, "-runSppGrasp", "-solu", str(missing)])
+        text = run([*common, "-doSppGrasp", "-solu", str(missing)])
         assert "not applicable" in text and not missing.exists(), text
     print("spp-grasp standalone CLI: all checks passed")
 

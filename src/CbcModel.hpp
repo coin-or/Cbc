@@ -877,7 +877,7 @@ public:
   /** Report an improved incumbent (called by whichever thread found it, also
       thread clones). Writes a CSV row and fires CbcEventHandler::progress. */
   void writeProgressCsv(const char *source);
-  /// Finish a CSV on a pre-search/early-return path without dispatching callbacks.
+  /// Finish progress on a pre-search/early-return path, including callbacks.
   /// Does nothing if a final event already exists.
   void finishPreSearchProgress();
   /** Report a (minimisation-sign) valid dual bound. A significant improvement
@@ -889,7 +889,10 @@ public:
   {
     return progressOwner_ ? progressOwner_->progressInfo_ : progressInfo_;
   }
-  /// Dispatch a standalone heuristic snapshot. The caller serialises delivery.
+private:
+  friend class CbcSolver;
+  friend class CbcStandaloneSppProgress;
+  friend class CbcStandaloneProgressAccess;
   bool notifyStandaloneProgress(const CbcProgressInfo &info);
   void prepareStandaloneProgress();
   void finishStandalonePreparation();
@@ -899,6 +902,7 @@ public:
   bool takeStandaloneProgress();
   CbcStandaloneProgressHistory standaloneProgressHistory() const;
   void restoreStandaloneProgress(const CbcStandaloneProgressHistory &history);
+public:
   /** Throttled report of the best bound over the open nodes (call once per node). */
   void sampleTreeDualBound();
   /// Master-thread sampling of the dual bound when worker threads run the tree

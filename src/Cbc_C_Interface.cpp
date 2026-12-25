@@ -88,6 +88,19 @@ inline void set_openblas_threads(int n) { openblas_set_num_threads(n); }
 #include <OsiAuxInfo.hpp>
 #include "CoinFileIO.hpp"
 
+class CbcStandaloneProgressAccess {
+public:
+  static void prepare(CbcModel &model) { model.prepareStandaloneProgress(); }
+  static CbcStandaloneProgressHistory history(const CbcModel &model)
+  {
+    return model.standaloneProgressHistory();
+  }
+  static void restore(CbcModel &model, const CbcStandaloneProgressHistory &history)
+  {
+    model.restoreStandaloneProgress(history);
+  }
+};
+
 static void *xmalloc( const size_t size );
 static void *xrealloc( void *ptr, const size_t newSize );
 static void Cbc_updateSlack( Cbc_Model *model, const double *ractivity );
@@ -1666,17 +1679,33 @@ static bool Cbc_isAction(const std::string &name)
   if (start == std::string::npos)
     return false;
   const std::string field = name.substr(start);
-  std::string lower = field;
-  std::transform(lower.begin(), lower.end(), lower.begin(),
-    [](unsigned char ch) { return static_cast< char >(std::tolower(ch)); });
-  if (lower == "strengthenmodel" || lower == "runsppgrasp")
-    return true;
   CbcParameters &definitions = Cbc_parameterDefinitions();
   for (CoinParamVec *params : { &definitions.paramVec(), &definitions.clpParamVec() }) {
     for (CoinParam *param : *params) {
       if (param && param->matches(field) == 1)
         return param->type() == CoinParam::paramAct;
     }
+  }
+  return false;
+}
+
+static bool Cbc_actionTakesFile(const std::string &name)
+{
+  CbcParameters &definitions = Cbc_parameterDefinitions();
+  for (int code : { CbcParam::IMPORT, CbcParam::EXPORT, CbcParam::READPRIORITIES,
+         CbcParam::READMIPSTART, CbcParam::READSOL, CbcParam::DEBUG,
+         CbcParam::DEBUGCUTS, CbcParam::WRITEMODEL, CbcParam::WRITEPRESOLVEDMODEL,
+         CbcParam::READMODEL, CbcParam::WRITESTATS, CbcParam::WRITEFEATURES,
+         CbcParam::CHECKSOLUTION, CbcParam::WRITESOL, CbcParam::WRITENEXTSOL,
+         CbcParam::WRITEGMPLSOL, CbcParam::WRITESOLBINARY, CbcParam::READMODEL_OLD,
+         CbcParam::WRITEMODEL_OLD, CbcParam::WRITESOL_OLD,
+         CbcParam::WRITEGMPLSOL_OLD, CbcParam::WRITESOLBINARY_OLD }) {
+    if (definitions[code]->matches(name) == 1)
+      return true;
+  }
+  for (int code : { ClpParam::BASISIN, ClpParam::BASISOUT, ClpParam::PARAMETRICS }) {
+    if (definitions.clpParamVec()[code]->matches(name) == 1)
+      return true;
   }
   return false;
 }
@@ -2998,6 +3027,13 @@ static int Cbc_configureStandalone(Cbc_Model *model, CbcSolver &solver)
         const std::string name = field.substr(0, equal);
         if (Cbc_isAction(name)) {
           fprintf(stderr, "Standalone configuration ignores action '%s'\n", name.c_str());
+          if (equal == std::string::npos && Cbc_actionTakesFile(name)) {
+            input >> std::ws;
+            if (input.peek() != '-' && input.peek() != std::char_traits< char >::eof()) {
+              std::string ignored;
+              input >> ignored;
+            }
+          }
           continue;
         }
         if (equal == std::string::npos) {
@@ -3088,14 +3124,14 @@ static int Cbc_strengthenModelImpl(Cbc_Model *model, int *rowMap, int rowMapSize
   if (Cbc_configureStandalone(model, solver))
     return -1;
   if (model->progress_info_callback)
-    solver.model()->prepareStandaloneProgress();
+    CbcStandaloneProgressAccess::prepare(*solver.model());
   const int result = solver.strengthenModel();
   if (result < 0)
     return result;
   if (model->progress_info_callback
     || !solver.parameters()[CbcParam::PROGRESSCSVFILE]->fileName().empty())
     model->standaloneProgressHistory.reset(
-      new CbcStandaloneProgressHistory(solver.model()->standaloneProgressHistory()));
+      new CbcStandaloneProgressHistory(CbcStandaloneProgressAccess::history(*solver.model())));
   OsiClpSolverInterface *strengthened = dynamic_cast< OsiClpSolverInterface * >(solver.model()->solver());
   if (!strengthened) {
     fprintf(stderr, "Cbc_strengthenModel: expected an OsiClp solver\n");
@@ -3171,7 +3207,7 @@ static int Cbc_runSppGraspImpl(Cbc_Model *model)
     return -1;
   Cbc_addMS(model, *solver.model());
   if (model->standaloneProgressHistory && model->standaloneProgressHistory->preparation)
-    solver.model()->restoreStandaloneProgress(*model->standaloneProgressHistory);
+    CbcStandaloneProgressAccess::restore(*solver.model(), *model->standaloneProgressHistory);
   model->standaloneProgressHistory.reset();
   if (model->progress_info_callback) {
     Cbc_EventHandler handler(solver.model());
@@ -3251,7 +3287,7 @@ static int Cbc_runSppGraspImpl(Cbc_Model *model)
   if (model->progress_info_callback
     || !solver.parameters()[CbcParam::PROGRESSCSVFILE]->fileName().empty())
     model->standaloneProgressHistory.reset(
-      new CbcStandaloneProgressHistory(solver.model()->standaloneProgressHistory()));
+      new CbcStandaloneProgressHistory(CbcStandaloneProgressAccess::history(*solver.model())));
   Cbc_cleanOptResults(model);
   model->lastOptimization = IntegerOptimization;
   if (solver.model()->bestSolution()) {
@@ -3597,11 +3633,12 @@ if (fp) {
     cbcSolver.model()->setUseElapsedTime( (model->int_param[INT_PARAM_ELAPSED_TIME] == 1) );
     if (model->standaloneProgressHistory
       && (model->nSos || model->solver_->numberSOS() || model->lazyConstrs || model->cutCBAtSol)) {
-      fprintf(stderr, "Standalone progress history discarded: model constraints changed\n");
+      cbcSolver.model()->messageHandler()->message(CBC_GENERAL, cbcSolver.model()->messages())
+        << "Standalone progress history discarded: model constraints changed" << CoinMessageEol;
       model->standaloneProgressHistory.reset();
     }
     if (model->standaloneProgressHistory)
-      cbcSolver.model()->restoreStandaloneProgress(*model->standaloneProgressHistory);
+      CbcStandaloneProgressAccess::restore(*cbcSolver.model(), *model->standaloneProgressHistory);
     model->standaloneProgressHistory.reset();
 
     cbcSolver.run(inputQueue, cbc_callb);

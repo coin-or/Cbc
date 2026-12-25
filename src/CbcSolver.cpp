@@ -27,6 +27,7 @@
 #include <iostream>
 #include <iomanip>
 #include <algorithm>
+#include <limits>
 #include <map>
 #include <vector>
 #include "CbcSolverStatistics.hpp"
@@ -227,6 +228,7 @@ struct CbcCheckSolutionSummary {
   bool hasIntSol = false;
   bool lpFeasible = false;
   bool lpOptimal = false;
+  bool dualAvailable = true;
   double largestPrimalRel = 0.0;
   double largestDualRel = 0.0;
   double objective = 0.0;
@@ -314,7 +316,7 @@ static double boundViolation(double v, double lo, double up, double *scale)
  *    row dual:    max(1, max_j max(|c_j|, max_k |a_kj y_k|) / |a_ij|) */
 static bool writeCheckSolution(CbcModel &model, const std::string &fileName,
   CbcCheckSolutionSummary *summary = nullptr,
-  OsiClpSolverInterface *rowsSolver = nullptr)
+  OsiClpSolverInterface *rowsSolver = nullptr, bool dualAvailable = true)
 {
   OsiClpSolverInterface *clpSolver = rowsSolver ? rowsSolver : dynamic_cast< OsiClpSolverInterface * >(model.solver());
   if (!clpSolver)
@@ -416,7 +418,7 @@ static bool writeCheckSolution(CbcModel &model, const std::string &fileName,
      reduced costs dir*(c - A'y) and row duals dir*y. Clp exports both in the
      user's optimization sense. */
   CbcViolationStats rowDualStats, colDualStats;
-  if (!hasIntSol) {
+  if (!hasIntSol && dualAvailable) {
     for (int j = 0; j < nCols; j++) {
       double d = dir * (cost[j] - aty[j]);
       double viol = dualViolation(d, colSol[j], colLo[j], colUp[j], primalTol);
@@ -433,7 +435,7 @@ static bool writeCheckSolution(CbcModel &model, const std::string &fileName,
   const double largestDualRel = std::max(rowDualStats.worstRel, colDualStats.worstRel);
   const double largestDualAbs = std::max(rowDualStats.worstAbs, colDualStats.worstAbs);
   const bool lpFeasible = (largestPrimalRel <= primalTol);
-  const bool lpOptimal = lpFeasible && !hasIntSol && largestDualRel <= dualTol;
+  const bool lpOptimal = lpFeasible && !hasIntSol && dualAvailable && largestDualRel <= dualTol;
   const double solverObjective = hasIntSol ? model.getObjValue() : lp->objectiveValue();
   const double objRelDiff = fabs(objective - solverObjective) / std::max(1.0, fabs(objective));
 
@@ -443,7 +445,8 @@ static bool writeCheckSolution(CbcModel &model, const std::string &fileName,
   fprintf(fp, "solution_type\t%s\n", hasIntSol ? "integer" : "continuous");
   fprintf(fp, "lp_feasible\t%s\n", lpFeasible ? "yes" : "no");
   if (!hasIntSol)
-    fprintf(fp, "lp_optimal\t%s\n", lpOptimal ? "yes" : "no");
+    fprintf(fp, "lp_optimal\t%s\n", !dualAvailable ? "unknown" : lpOptimal ? "yes"
+                                                                           : "no");
   if (hasIntSol)
     fprintf(fp, "integer_feasible\t%s\n", (numIntViol == 0) ? "yes" : "no");
   fprintf(fp, "primal_tolerance\t%.2e\n", primalTol);
@@ -452,16 +455,26 @@ static bool writeCheckSolution(CbcModel &model, const std::string &fileName,
     fprintf(fp, "integer_tolerance\t%.2e\n", intTol);
   fprintf(fp, "largest_primal_error\t%.2e\n", largestPrimalRel);
   fprintf(fp, "largest_primal_error_abs\t%.2e\n", largestPrimalAbs);
-  if (!hasIntSol) {
+  if (!hasIntSol && dualAvailable) {
     fprintf(fp, "largest_dual_error\t%.2e\n", largestDualRel);
     fprintf(fp, "largest_dual_error_abs\t%.2e\n", largestDualAbs);
+  } else if (!hasIntSol) {
+    fprintf(fp, "largest_dual_error\tunavailable\nlargest_dual_error_abs\tunavailable\n");
   }
   fprintf(fp, "sum_primal_infeasibilities\t%.2e\n", rowPrimal.sumAbs + colPrimal.sumAbs);
-  if (!hasIntSol)
-    fprintf(fp, "sum_dual_infeasibilities\t%.2e\n", rowDualStats.sumAbs + colDualStats.sumAbs);
+  if (!hasIntSol) {
+    if (dualAvailable)
+      fprintf(fp, "sum_dual_infeasibilities\t%.2e\n", rowDualStats.sumAbs + colDualStats.sumAbs);
+    else
+      fprintf(fp, "sum_dual_infeasibilities\tunavailable\n");
+  }
   fprintf(fp, "num_primal_infeasibilities\t%d\n", rowPrimal.count + colPrimal.count);
-  if (!hasIntSol)
-    fprintf(fp, "num_dual_infeasibilities\t%d\n", rowDualStats.count + colDualStats.count);
+  if (!hasIntSol) {
+    if (dualAvailable)
+      fprintf(fp, "num_dual_infeasibilities\t%d\n", rowDualStats.count + colDualStats.count);
+    else
+      fprintf(fp, "num_dual_infeasibilities\tunavailable\n");
+  }
   if (hasIntSol) {
     fprintf(fp, "num_integrality_violations\t%d\n", numIntViol);
     fprintf(fp, "largest_integrality_violation\t%.2e\n", worstIntViol);
@@ -496,6 +509,7 @@ static bool writeCheckSolution(CbcModel &model, const std::string &fileName,
     summary->hasIntSol = hasIntSol;
     summary->lpFeasible = lpFeasible;
     summary->lpOptimal = lpOptimal;
+    summary->dualAvailable = dualAvailable;
     summary->largestPrimalRel = largestPrimalRel;
     summary->largestDualRel = largestDualRel;
     summary->objective = objective;
@@ -6819,6 +6833,30 @@ int CbcSolver::solveInitialLp(
   return 0;
 }
 
+static bool originalRowsMatch(const OsiClpSolverInterface &original,
+  const OsiClpSolverInterface &current)
+{
+  if (original.getNumRows() != current.getNumRows()
+    || original.getNumCols() != current.getNumCols())
+    return false;
+  for (int i = 0; i < original.getNumRows(); ++i)
+    if (original.getRowLower()[i] != current.getRowLower()[i]
+      || original.getRowUpper()[i] != current.getRowUpper()[i])
+      return false;
+  const CoinPackedMatrix *a = original.getMatrixByCol();
+  const CoinPackedMatrix *b = current.getMatrixByCol();
+  for (int j = 0; j < original.getNumCols(); ++j) {
+    CoinShallowPackedVector av = a->getVector(j), bv = b->getVector(j);
+    if (av.getNumElements() != bv.getNumElements())
+      return false;
+    for (int k = 0; k < av.getNumElements(); ++k)
+      if (av.getIndices()[k] != bv.getIndices()[k]
+        || av.getElements()[k] != bv.getElements()[k])
+        return false;
+  }
+  return true;
+}
+
 static std::unique_ptr< OsiClpSolverInterface > withOriginalRows(
   const OsiClpSolverInterface &original, const OsiClpSolverInterface &current)
 {
@@ -6832,6 +6870,10 @@ static std::unique_ptr< OsiClpSolverInterface > withOriginalRows(
   current.getDblParam(OsiObjOffset, offset);
   result->setDblParam(OsiObjOffset, offset);
   result->setColSolution(current.getColSolution());
+  if (originalRowsMatch(original, current)) {
+    CoinCopyN(current.getRowPrice(), current.getNumRows(), result->getModelPtr()->dualRowSolution());
+    CoinCopyN(current.getReducedCost(), current.getNumCols(), result->getModelPtr()->dualColumnSolution());
+  }
   result->getModelPtr()->setProblemStatus(current.getModelPtr()->status());
   result->getModelPtr()->setSecondaryStatus(current.getModelPtr()->secondaryStatus());
   return result;
@@ -6850,6 +6892,13 @@ void CbcSolver::writeSolution(int cbcParamCode,
   if (standaloneUserRowsSolver_ && clpSolver
     && standaloneUserRowsSolver_->getNumCols() == clpSolver->getNumCols()) {
     originalRows = withOriginalRows(*standaloneUserRowsSolver_, *clpSolver);
+    if (!originalRowsMatch(*standaloneUserRowsSolver_, *clpSolver)) {
+      ClpSimplex *originalLp = originalRows->getModelPtr();
+      const double unavailable = std::numeric_limits< double >::quiet_NaN();
+      std::fill_n(originalLp->dualRowSolution(), originalRows->getNumRows(), unavailable);
+      std::fill_n(originalLp->dualColumnSolution(), originalRows->getNumCols(), unavailable);
+      printGeneralWarning(model_, "Solution duals and reduced costs are unavailable for the original rows after strengthening\n");
+    }
     clpSolver = originalRows.get();
     lpSolver = clpSolver->getModelPtr();
   }
@@ -8351,7 +8400,6 @@ private:
 
 int CbcSolver::runSppGrasp()
 {
-  standaloneSppAttempted_ = true;
   OsiSolverInterface *solver = model_.solver();
   if (!solver || !solver->getNumCols()) {
     printGeneralWarning(model_, "No model for SppGrasp\n");
@@ -8442,6 +8490,8 @@ int CbcSolver::runSppGrasp()
       if (!ok)
         return -1;
     }
+    if (result >= 0)
+      standaloneSppAttempted_ = true;
     return result;
   };
   if (progress && progress->stopped())
@@ -8552,10 +8602,13 @@ int CbcSolver::runCheckSolution(CbcParam *cbcParam, std::deque< std::string > &i
   CbcCheckSolutionSummary summary;
   std::unique_ptr< OsiClpSolverInterface > rows;
   OsiClpSolverInterface *current = getClpSolver(model_.solver());
+  bool dualAvailable = true;
   if (standaloneUserRowsSolver_ && current
-    && standaloneUserRowsSolver_->getNumCols() == current->getNumCols())
+    && standaloneUserRowsSolver_->getNumCols() == current->getNumCols()) {
     rows = withOriginalRows(*standaloneUserRowsSolver_, *current);
-  if (!writeCheckSolution(model_, fileName, &summary, rows.get())) {
+    dualAvailable = originalRowsMatch(*standaloneUserRowsSolver_, *current);
+  }
+  if (!writeCheckSolution(model_, fileName, &summary, rows.get(), dualAvailable)) {
     buffer << "Unable to open file " << fileName;
     printGeneralMessage(model_, buffer.str());
     return 1;
@@ -8565,10 +8618,15 @@ int CbcSolver::runCheckSolution(CbcParam *cbcParam, std::deque< std::string > &i
          << " (" << (summary.hasIntSol ? "integer" : "continuous")
          << ", feasible=" << (summary.lpFeasible ? "yes" : "no");
   if (!summary.hasIntSol)
-    buffer << ", optimal=" << (summary.lpOptimal ? "yes" : "no");
+    buffer << ", optimal=" << (!summary.dualAvailable ? "unknown" : summary.lpOptimal ? "yes"
+                                                                                      : "no");
   buffer << ", largest_primal=" << summary.largestPrimalRel;
-  if (!summary.hasIntSol)
-    buffer << ", largest_dual=" << summary.largestDualRel;
+  if (!summary.hasIntSol) {
+    if (summary.dualAvailable)
+      buffer << ", largest_dual=" << summary.largestDualRel;
+    else
+      buffer << ", largest_dual=unavailable";
+  }
   buffer << ", obj=" << summary.objective << ")";
   printGeneralMessage(model_, buffer.str());
   return 0;
@@ -13312,13 +13370,6 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         }
       }
 
-      std::string alias = field;
-      std::transform(alias.begin(), alias.end(), alias.begin(),
-        [](unsigned char ch) { return static_cast< char >(std::tolower(ch)); });
-      if (alias == "strengthenmodel")
-        field = "doStrengthening";
-      else if (alias == "runsppgrasp")
-        field = "doSppGrasp";
       // find out if valid command
       // A name that one list matches fully and the other only as a short
       // prefix ('max': Cbc's maximize, Clp's maxFactor and maxIterations)
@@ -14596,9 +14647,9 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
             printGeneralWarning(model_, "** Current model not valid\n");
             break;
           }
-          const bool skipStandaloneSpp = standaloneSppAttempted_;
-          standaloneSppAttempted_ = false;
           startSolveFromUserModel();
+          const bool skipStandaloneSpp = standaloneSppAttempted_ && model_.bestSolution();
+          standaloneSppAttempted_ = false;
           // The last solve's CglPreProcess holds its cut generators (preprocess()
           // adds new ones each time) and its models. Its CglProbing, sized for that
           // solve's model, would write past its arrays on a larger one.

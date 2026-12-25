@@ -17477,7 +17477,8 @@ bool CbcModel::continueStandaloneProgress()
     }
   }
   if (!same) {
-    fprintf(stderr, "Standalone progress history discarded: model or clock changed\n");
+    messageHandler()->message(CBC_GENERAL, messages())
+      << "Standalone progress history discarded: model or clock changed" << CoinMessageEol;
     preSearchProgress_.clear();
     progressLastPrimal_ = COIN_DBL_MAX;
     progressDualSeen_ = -COIN_DBL_MAX;

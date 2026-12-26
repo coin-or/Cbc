@@ -198,7 +198,8 @@ int checkStandaloneSppGrasp()
     FILE *options = fd < 0 ? NULL : fdopen(fd, "w");
     failures += check(options != NULL, "create standalone options file");
     if (options) {
-      fputs("rowReductions off\nseconds 0\nsolve\n", options);
+      fputs("rowReductions off\nsolve -solu ignored.sol -basisOut ignored.bas -seconds 0\n"
+            "solu -log 0\nsolu=ignored-again.sol\n", options);
       fclose(options);
       const char *old = getenv("COIN_CBC_OPTIONS");
       const bool hadOld = old != NULL;

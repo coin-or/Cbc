@@ -138,8 +138,8 @@ echo "## DOCUMENTATION
 cat <<'EOF'
 ### Standalone strengthening and SppGrasp
 
-The `-doStrengthening` and `-doSppGrasp` actions run without solving an LP
-(`-strengthenModel` and `-runSppGrasp` remain aliases). For example:
+The `-doStrengthening` and `-doSppGrasp` actions run without solving an LP.
+For example:
 
 ```sh
 cbc model.mps -boundPropLevel fixpoint -rowReductions on \
@@ -157,7 +157,10 @@ an LP solve and is not part of this action. The
 `-solve`, not the explicit action. Bound propagation respects `-seconds`;
 other strengthening stages may run past it.
 CLI solution output and checking use the original rows; export writes the
-strengthened model.
+strengthened model. If strengthening changed the rows, solution-file row
+duals and reduced costs are reported as `nan`: they cannot generally be
+mapped back to the original model. For a continuous solution in this case,
+`-checkSolution` reports dual validation as unavailable.
 
 SppGrasp's iteration limit is per restart; zero permits initial construction
 but no LNS iterations. `sppGraspWork`, `sppGraspNoImprove`, `sppGraspTime`,
@@ -173,8 +176,9 @@ In the C API, an explicitly set `INT_PARAM_RANDOM_SEED` supplies the default
 seed; `randomCbcSeed` settings override it. The standalone default is 42.
 Standalone SppGrasp rejects SOS and lazy constraints. A sparse MIP start is
 checked with omitted variables set to zero; if infeasible, it remains available
-for completion during a later solve. The next solve skips duplicate original-model
-SppGrasp passes but can still run the root heuristic after preprocessing.
+for completion during a later solve. If a valid incumbent is retained, the next
+solve skips duplicate original-model SppGrasp passes but can still run the
+root heuristic after preprocessing.
 
 The C++ equivalents are `CbcSolver::strengthenModel()` and
 `CbcSolver::runSppGrasp()` after initialization; configure parameters via
@@ -195,6 +199,8 @@ make_links
 echo "## CHANGELOG
 
  * Release 3.0 (in preparation)
+   * Progress callbacks now also receive a final event when a solve ends before
+     branch and bound begins.
    * Added possibility for incomplete MIP start files.
      The filename suffix indicates which values Cbc should choose for
      missing variables (see change r2549)

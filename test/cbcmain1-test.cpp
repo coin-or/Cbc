@@ -30,10 +30,12 @@
 #include "CbcCompareDefault.hpp"
 #include "CbcEventHandler.hpp"
 #include "CbcFullNodeInfo.hpp"
+#include "CbcGeneralDepth.hpp"
 #include "CbcHeuristicRENS.hpp"
 #include "CbcModel.hpp"
 #include "CbcSolver.hpp"
 #include "CbcSolverHeuristics.hpp"
+#include "ClpFactorization.hpp"
 #include "CoinPackedMatrix.hpp"
 #include "CglKnapsackCover.hpp"
 #include "OsiClpSolverInterface.hpp"
@@ -219,6 +221,44 @@ void testOptimal()
   check(model.getSolutionCount() >= 1, "getSolutionCount() >= 1");
   check(fabs(model.getBestPossibleObjValue() - model.getObjValue()) <= 1.0e-6,
     "getBestPossibleObjValue() equals the optimal objective");
+}
+
+// Cbc #929: interrupt the mini search after solving the node's relaxation.
+void testInterruptedMiniSearch()
+{
+  OsiClpSolverInterface solver;
+  loadKnapsack(solver);
+  CbcModel model(solver);
+  model.findIntegers(true);
+  model.convertToDynamic();
+  model.solver()->resolve();
+  const double objective = model.solver()->getObjValue();
+
+  // As in branchAndBound(), keep the general depth object just past
+  // the ordinary branching objects for chooseClpBranch().
+  const int count = model.numberObjects();
+  CbcGeneralDepth mini(&model, 2);
+  CbcObject *object = &mini;
+  model.addObjects(1, &object);
+  model.setNumberObjects(count);
+  CbcGeneralDepth *search = dynamic_cast< CbcGeneralDepth * >(model.modifiableObject(count));
+  search->setPosition(count);
+
+  // Use the original LP. The crunched copy has its own iteration limit.
+  ClpSimplex *lp = dynamic_cast< OsiClpSolverInterface * >(model.solver())->getModelPtr();
+  lp->factorization()->setGoDenseThreshold(0);
+  lp->setMaximumIterations(1);
+  CbcNode parent, child;
+  int action = child.chooseClpBranch(&model, &parent);
+  model.setNumberObjects(count + 1);
+  check(search->info()->numberNodesExplored_ > 0, "mini search entered the subtree");
+  if (search->info()->nNodes_ < 0) {
+    check(action == -1 && !child.branchingObject(), "interrupted mini search requests normal branching");
+    check(model.solver()->isProvenOptimal() && fabs(model.solver()->getObjValue() - objective) < 1.0e-8,
+      "normal branching sees the original LP result");
+  } else {
+    printf("  skipped: this Clp does not signal an interrupted mini search\n");
+  }
 }
 
 void testLegacyNodeOrdering()
@@ -690,6 +730,7 @@ int main(int argc, char **argv)
   testSolutionLimit();
   testParameters();
   testOptimal();
+  testInterruptedMiniSearch();
   testLegacyNodeOrdering();
   testLegacyDiveSchedule();
   testDirectionalFewest();

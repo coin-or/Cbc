@@ -320,6 +320,14 @@ CbcGeneralDepth::infeasibility(const OsiBranchingInformation * /*info*/,
         //     clpSolver->getNumCols());
         model_->incrementExtra(info->numberNodesExplored_,
           info->numberIterations_);
+        simplex->setLogLevel(saveLevel);
+        if (info->nNodes_ < 0) {
+          // Clp could not finish the mini search. Let chooseClpBranch()
+          // fall back to ordinary branching on the original node.
+          numberNodes_ = 0;
+          whichSolution_ = -1;
+          return -1.0;
+        }
         // update pseudo costs
         double smallest = 1.0e50;
         double largest = -1.0;
@@ -352,7 +360,6 @@ CbcGeneralDepth::infeasibility(const OsiBranchingInformation * /*info*/,
           }
         }
         //printf("range of costs %g to %g\n",smallest,largest);
-        simplex->setLogLevel(saveLevel);
         numberNodes_ = info->nNodes_;
       } else {
         // Try diving

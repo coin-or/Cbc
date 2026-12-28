@@ -6934,7 +6934,10 @@ int CbcNode::chooseClpBranch(CbcModel *model,
   const int saveSecondaryStatus = simplex->secondaryStatus();
   const int saveOptions = simplex->moreSpecialOptions();
   const int saveOptions2 = simplex->moreSpecialOptions2();
-  double *savePrices = CoinCopyOfArray(solver->getRowPrice(), solver->getNumRows());
+  const int numberRows = solver->getNumRows();
+  double *savePrices = CoinCopyOfArray(solver->getRowPrice(), numberRows);
+  double *saveActivity = CoinCopyOfArray(solver->getRowActivity(), numberRows);
+  double *saveReducedCost = CoinCopyOfArray(solver->getReducedCost(), numberColumns);
   int preferredWay;
   double infeasibility = object->infeasibility(&usefulInfo, preferredWay);
   if (thisOne->whichSolution() >= 0) {
@@ -7048,6 +7051,10 @@ int CbcNode::chooseClpBranch(CbcModel *model,
   if (anyAction == -1) {
     clpSolver->setBasis();
     solver->setRowPrice(savePrices);
+    // The OsiClp setters recompute these using the scaled matrix and
+    // unscaled solutions. Restore the original node's unscaled values.
+    memcpy(simplex->primalRowSolution(), saveActivity, numberRows * sizeof(double));
+    memcpy(simplex->dualColumnSolution(), saveReducedCost, numberColumns * sizeof(double));
     simplex->setObjectiveValue(saveObjective);
     simplex->setProblemStatus(saveStatus);
     simplex->setSecondaryStatus(saveSecondaryStatus);
@@ -7055,6 +7062,8 @@ int CbcNode::chooseClpBranch(CbcModel *model,
     simplex->setMoreSpecialOptions2(saveOptions2);
   }
   delete[] savePrices;
+  delete[] saveActivity;
+  delete[] saveReducedCost;
   delete[] saveSolution;
   return anyAction;
 }

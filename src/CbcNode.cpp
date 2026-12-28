@@ -6893,8 +6893,6 @@ int CbcNode::chooseClpBranch(CbcModel *model,
   model->fixFromGlobalCuts();
 #endif
   OsiSolverInterface *solver = model->solver();
-  //double saveObjectiveValue = solver->getObjValue();
-  //double objectiveValue = std::max(solver->getObjSenseInCbc()*saveObjectiveValue,objectiveValue_);
   const double *lower = solver->getColLower();
   const double *upper = solver->getColUpper();
   // point to useful information
@@ -6930,6 +6928,16 @@ int CbcNode::chooseClpBranch(CbcModel *model,
     = getClpSolver(solver);
   assert(clpSolver);
   ClpSimplex *simplex = clpSolver->getModelPtr();
+  // Fallback needs the LP at the original node, including its dual solution.
+  const double saveObjective = simplex->objectiveValue();
+  const int saveStatus = simplex->status();
+  const int saveSecondaryStatus = simplex->secondaryStatus();
+  const int saveOptions = simplex->moreSpecialOptions();
+  const int saveOptions2 = simplex->moreSpecialOptions2();
+  const int numberRows = solver->getNumRows();
+  double *savePrices = CoinCopyOfArray(solver->getRowPrice(), numberRows);
+  double *saveActivity = CoinCopyOfArray(solver->getRowActivity(), numberRows);
+  double *saveReducedCost = CoinCopyOfArray(solver->getReducedCost(), numberColumns);
   int preferredWay;
   double infeasibility = object->infeasibility(&usefulInfo, preferredWay);
   if (thisOne->whichSolution() >= 0) {
@@ -7040,6 +7048,22 @@ int CbcNode::chooseClpBranch(CbcModel *model,
 
   // restore solution
   solver->setColSolution(saveSolution);
+  if (anyAction == -1) {
+    clpSolver->setBasis();
+    solver->setRowPrice(savePrices);
+    // The OsiClp setters recompute these using the scaled matrix and
+    // unscaled solutions. Restore the original node's unscaled values.
+    memcpy(simplex->primalRowSolution(), saveActivity, numberRows * sizeof(double));
+    memcpy(simplex->dualColumnSolution(), saveReducedCost, numberColumns * sizeof(double));
+    simplex->setObjectiveValue(saveObjective);
+    simplex->setProblemStatus(saveStatus);
+    simplex->setSecondaryStatus(saveSecondaryStatus);
+    simplex->setMoreSpecialOptions(saveOptions);
+    simplex->setMoreSpecialOptions2(saveOptions2);
+  }
+  delete[] savePrices;
+  delete[] saveActivity;
+  delete[] saveReducedCost;
   delete[] saveSolution;
   return anyAction;
 }

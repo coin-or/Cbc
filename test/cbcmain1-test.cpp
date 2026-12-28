@@ -30,15 +30,18 @@
 #include "CbcCompareDefault.hpp"
 #include "CbcEventHandler.hpp"
 #include "CbcFullNodeInfo.hpp"
+#include "CbcGeneralDepth.hpp"
 #include "CbcHeuristicRENS.hpp"
 #include "CbcModel.hpp"
 #include "CbcSolver.hpp"
 #include "CbcSolverHeuristics.hpp"
+#include "ClpFactorization.hpp"
 #include "CoinPackedMatrix.hpp"
 #include "CglKnapsackCover.hpp"
 #include "OsiClpSolverInterface.hpp"
 #include "OsiCuts.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -219,6 +222,61 @@ void testOptimal()
   check(model.getSolutionCount() >= 1, "getSolutionCount() >= 1");
   check(fabs(model.getBestPossibleObjValue() - model.getObjValue()) <= 1.0e-6,
     "getBestPossibleObjValue() equals the optimal objective");
+}
+
+// Cbc #929: interrupt the mini search after solving the node's relaxation.
+void testInterruptedMiniSearch(bool scaling)
+{
+  printf("interrupted mini search (scaling %s):\n", scaling ? "on" : "off");
+  OsiClpSolverInterface solver;
+  loadKnapsack(solver);
+  CbcModel model(solver);
+  model.findIntegers(true);
+  model.convertToDynamic();
+  OsiSolverInterface *node = model.solver();
+  node->setHintParam(OsiDoScale, scaling, OsiHintDo);
+  node->resolve();
+  const double objective = node->getObjValue();
+  const int cols = node->getNumCols();
+  const int rows = node->getNumRows();
+  const std::vector< double > solution(node->getColSolution(), node->getColSolution() + cols);
+  const std::vector< double > costs(node->getReducedCost(), node->getReducedCost() + cols);
+  const std::vector< double > activity(node->getRowActivity(), node->getRowActivity() + rows);
+  const std::vector< double > prices(node->getRowPrice(), node->getRowPrice() + rows);
+  const std::vector< double > lower(node->getColLower(), node->getColLower() + cols);
+  const std::vector< double > upper(node->getColUpper(), node->getColUpper() + cols);
+
+  // As in branchAndBound(), keep the general depth object just past
+  // the ordinary branching objects for chooseClpBranch().
+  const int count = model.numberObjects();
+  CbcGeneralDepth mini(&model, 2);
+  CbcObject *object = &mini;
+  model.addObjects(1, &object);
+  model.setNumberObjects(count);
+  CbcGeneralDepth *search = dynamic_cast< CbcGeneralDepth * >(model.modifiableObject(count));
+  search->setPosition(count);
+
+  // Use the original LP. The crunched copy has its own iteration limit.
+  ClpSimplex *lp = dynamic_cast< OsiClpSolverInterface * >(node)->getModelPtr();
+  lp->factorization()->setGoDenseThreshold(0);
+  lp->setMaximumIterations(1);
+  CbcNode parent, child;
+  int action = child.chooseClpBranch(&model, &parent);
+  model.setNumberObjects(count + 1);
+  check(search->info()->numberNodesExplored_ > 0, "mini search entered the subtree");
+  if (search->info()->nNodes_ < 0) {
+    check(action == -1 && !child.branchingObject(), "interrupted mini search requests normal branching");
+    check(node->isProvenOptimal() && fabs(node->getObjValue() - objective) < 1.0e-8,
+      "normal branching sees the original LP result");
+    check(std::equal(solution.begin(), solution.end(), node->getColSolution()), "column solution restored");
+    check(std::equal(costs.begin(), costs.end(), node->getReducedCost()), "reduced costs restored");
+    check(std::equal(activity.begin(), activity.end(), node->getRowActivity()), "row activities restored");
+    check(std::equal(prices.begin(), prices.end(), node->getRowPrice()), "row prices restored");
+    check(std::equal(lower.begin(), lower.end(), node->getColLower()), "column lower bounds restored");
+    check(std::equal(upper.begin(), upper.end(), node->getColUpper()), "column upper bounds restored");
+  } else {
+    printf("  skipped: this Clp does not signal an interrupted mini search\n");
+  }
 }
 
 void testLegacyNodeOrdering()
@@ -690,6 +748,8 @@ int main(int argc, char **argv)
   testSolutionLimit();
   testParameters();
   testOptimal();
+  testInterruptedMiniSearch(true);
+  testInterruptedMiniSearch(false);
   testLegacyNodeOrdering();
   testLegacyDiveSchedule();
   testDirectionalFewest();

@@ -6,6 +6,7 @@ Sub-commands
   run      run cbc on instances with GNU parallel, one log per instance
   analyze  parse logs -> <dir>/pdi.tsv (one row per instance)
   compare  rank N>=2 experiment directories on the PDI metrics
+  memory-estimates  produce reservations from observed per-process peaks
   plot     mean gap-vs-time curves of experiments (needs matplotlib)
   explain  one figure per run(s): bounds, gap(t) and the shaded PDI area
   credit   which method (cuts, heuristics, tree) produced the improvements
@@ -58,8 +59,10 @@ import math
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(HERE, "mip-sanity-data")
@@ -446,27 +449,267 @@ def find_instances(inst_dir, patterns):
     return [n for n in names if any(fnmatch.fnmatch(n, p) for p in patterns)]
 
 
+def read_memory_estimates(path, names, unknown, budget):
+    estimates = {}
+    with open(path, newline="") as f:
+        reader = csv.DictReader(f, delimiter="\t")
+        if not reader.fieldnames or not {"instance", "memory_gib"} <= set(reader.fieldnames):
+            raise ValueError("memory estimates must have instance and memory_gib TSV columns")
+        for row in reader:
+            name = row["instance"]
+            if not name or name in estimates:
+                raise ValueError("empty or duplicate instance in memory estimates: %s" % name)
+            try:
+                value = float(row["memory_gib"])
+            except (TypeError, ValueError):
+                raise ValueError("invalid memory estimate for %s" % name)
+            if not math.isfinite(value) or value <= 0:
+                raise ValueError("invalid memory estimate for %s" % name)
+            estimates[name] = value
+    result = {name: estimates.get(name, unknown) for name in names}
+    if any(v is None or not math.isfinite(v) or v <= 0 or v > budget for v in result.values()):
+        raise ValueError("every instance needs a positive estimate no greater than the memory budget")
+    return result
+
+
+def available_memory_gib():
+    with open("/proc/meminfo") as f:
+        for line in f:
+            if line.startswith("MemAvailable:"):
+                return int(line.split()[1]) / 1048576.0
+    raise RuntimeError("MemAvailable missing from /proc/meminfo")
+
+
+def sample_active_memory(active, writer):
+    available = available_memory_gib()
+    timestamp = time.time()
+    load = os.getloadavg()[0]
+    writer.writerow([timestamp, available, "", "", "", "", load])
+    for name, (worker, _) in active.items():
+        try:
+            with open("/proc/%d/task/%d/children" % (worker.pid, worker.pid)) as f:
+                children = f.read().split()
+            for pid in children:
+                with open("/proc/%s/status" % pid) as f:
+                    fields = {line.split(":", 1)[0]: line.split(":", 1)[1].strip()
+                              for line in f if ":" in line}
+                if "VmRSS" in fields and "VmHWM" in fields:
+                    writer.writerow([timestamp, available, name, pid,
+                                     fields["VmRSS"].split()[0], fields["VmHWM"].split()[0], load])
+        except FileNotFoundError:
+            continue
+
+
+def dispatch_memory_budgeted(names, estimates, config_path, out, jobs, budget, reserve):
+    pending = list(names)
+    active = {}
+    failed = []
+    last_wait = 0.0
+    next_sample = time.monotonic() + 1
+
+    def interrupt(_signum, _frame):
+        raise KeyboardInterrupt
+
+    previous = signal.signal(signal.SIGTERM, interrupt)
+    try:
+        dispatch_path = os.path.join(out, "dispatch.tsv")
+        samples_path = os.path.join(out, "memory-samples.tsv")
+        with open(dispatch_path, "w", newline="") as dispatch, \
+                open(samples_path, "w", newline="") as samples:
+            writer = csv.writer(dispatch, delimiter="\t")
+            sample_writer = csv.writer(samples, delimiter="\t")
+            writer.writerow(["event", "timestamp", "instance", "estimate_gib", "reserved_gib",
+                             "available_gib", "exit_code"])
+            sample_writer.writerow(["timestamp", "available_gib", "instance", "pid", "rss_kib",
+                                    "peak_rss_kib", "load1"])
+            while pending or active:
+                if time.monotonic() >= next_sample:
+                    sample_active_memory(active, sample_writer)
+                    samples.flush()
+                    next_sample = time.monotonic() + 60
+                for name, (process, estimate) in list(active.items()):
+                    code = process.poll()
+                    if code is not None:
+                        del active[name]
+                        reserved = sum(item[1] for item in active.values())
+                        available = available_memory_gib()
+                        writer.writerow(["finish", time.time(), name, estimate, reserved,
+                                         available, code])
+                        dispatch.flush()
+                        if code:
+                            failed.append(name)
+                available = available_memory_gib()
+                reserved = sum(item[1] for item in active.values())
+                launched = False
+                while pending and len(active) < jobs and available > reserve:
+                    index = next((i for i, name in enumerate(pending)
+                                  if reserved + estimates[name] <= budget
+                                  and estimates[name] <= available - reserve), None)
+                    if index is None:
+                        break
+                    name = pending.pop(index)
+                    estimate = estimates[name]
+                    process = subprocess.Popen(
+                        [sys.executable, os.path.abspath(__file__), "_run-one", config_path, name],
+                        start_new_session=True)
+                    active[name] = (process, estimate)
+                    reserved += estimate
+                    available -= estimate
+                    writer.writerow(["start", time.time(), name, estimate, reserved,
+                                     available_memory_gib(), ""])
+                    dispatch.flush()
+                    launched = True
+                if pending or active:
+                    if pending and not launched and time.monotonic() - last_wait >= 60:
+                        print("memory dispatch waiting: %d pending, %d active/%d, "
+                              "%.2f GiB available, %.2f GiB reserved, %.2f GiB budget"
+                              % (len(pending), len(active), jobs, available, reserved, budget),
+                              file=sys.stderr)
+                        last_wait = time.monotonic()
+                    time.sleep(1)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+        for process, _ in active.values():
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        for process, _ in active.values():
+            process.wait()
+    if failed:
+        sys.exit("failed Cbc jobs: " + ", ".join(failed))
+
+
+def run_with_peak_rss(command, output, timeout, path):
+    if not hasattr(os, "wait4"):
+        raise RuntimeError("peak RSS measurement requires os.wait4")
+    process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
+    deadline = time.monotonic() + timeout
+    timed_out = False
+    while True:
+        pid, status, usage = os.wait4(process.pid, os.WNOHANG)
+        if pid:
+            break
+        if time.monotonic() >= deadline:
+            timed_out = True
+            try:
+                process.kill()
+            except ProcessLookupError:
+                pass
+            _, status, usage = os.wait4(process.pid, 0)
+            break
+        time.sleep(0.1)
+    process.returncode = os.waitstatus_to_exitcode(status)
+    peak_kib = usage.ru_maxrss / 1024 if sys.platform == "darwin" else usage.ru_maxrss
+    with open(path, "w", newline="") as f:
+        writer = csv.writer(f, delimiter="\t")
+        writer.writerow(["peak_rss_kib", "exit_code", "hard_timeout"])
+        writer.writerow([int(peak_kib), process.returncode, int(timed_out)])
+    if timed_out:
+        raise subprocess.TimeoutExpired(command, timeout)
+    return subprocess.CompletedProcess(command, process.returncode)
+
+
+def cmd_memory_estimates(a):
+    if not math.isfinite(a.factor) or a.factor < 1:
+        sys.exit("--factor must be finite and at least 1")
+    observations = {}
+    for directory in a.dirs:
+        resource_dir = os.path.join(directory, "resources")
+        if not os.path.isdir(resource_dir):
+            sys.exit("missing resources directory: %s" % resource_dir)
+        for filename in sorted(os.listdir(resource_dir)):
+            if not filename.endswith(".tsv"):
+                continue
+            name = filename[:-4]
+            with open(os.path.join(resource_dir, filename), newline="") as f:
+                rows = list(csv.DictReader(f, delimiter="\t"))
+            if len(rows) != 1:
+                sys.exit("invalid resource record: %s" % filename)
+            row = rows[0]
+            try:
+                peak = int(row["peak_rss_kib"])
+                partial = int(row["hard_timeout"]) or int(row["exit_code"]) != 0
+            except (KeyError, TypeError, ValueError):
+                sys.exit("invalid resource record: %s" % filename)
+            if peak <= 0:
+                sys.exit("invalid peak RSS: %s" % filename)
+            observations.setdefault(name, []).append((peak, bool(partial)))
+    if not observations:
+        sys.exit("no resource records found")
+    with open(a.out, "x", newline="") as f:
+        writer = csv.writer(f, delimiter="\t")
+        writer.writerow(["instance", "memory_gib", "peak_rss_kib", "samples", "partial_samples"])
+        for name, values in sorted(observations.items()):
+            peak = max(v[0] for v in values)
+            writer.writerow([name, "%.6f" % (peak * a.factor / 1048576), peak,
+                             len(values), sum(v[1] for v in values)])
+    print("wrote %d estimates to %s; observed peaks are not memory limits"
+          % (len(observations), a.out))
+
+
 def cmd_run(a):
     inst_dir = a.inst_dir or os.path.join(a.data_dir, "mips")
     names = find_instances(inst_dir, a.patterns)
     os.makedirs(a.out, exist_ok=True)
     if not names:
         sys.exit("no matching *.mps.gz instances in %s" % inst_dir)
-    parallel = shutil.which("parallel")
-    if not parallel:
-        sys.exit("GNU parallel is required to dispatch independent Cbc runs")
+    if a.jobs < 1:
+        sys.exit("--jobs must be positive")
+    if a.memory_budget_gib is not None:
+        if a.jobs_file or not a.memory_estimates or a.unknown_memory_gib is None or a.min_available_gib is None:
+            sys.exit("memory scheduling requires --memory-estimates, --unknown-memory-gib and "
+                     "--min-available-gib; it cannot be combined with --jobs-file")
+        if any(not math.isfinite(v) or v <= 0 for v in
+               (a.memory_budget_gib, a.unknown_memory_gib, a.min_available_gib)):
+            sys.exit("memory budget, unknown estimate and available reserve must be positive")
+        try:
+            estimates = read_memory_estimates(a.memory_estimates, names, a.unknown_memory_gib,
+                                              a.memory_budget_gib)
+            available_memory_gib()
+        except (OSError, ValueError, RuntimeError) as error:
+            sys.exit("memory scheduling: %s" % error)
+    else:
+        if a.memory_estimates or a.unknown_memory_gib is not None or a.min_available_gib is not None:
+            sys.exit("memory scheduling options require --memory-budget-gib")
+        parallel = shutil.which("parallel")
+        if not parallel:
+            sys.exit("GNU parallel is required to dispatch independent Cbc runs")
+    if a.measure_memory and not hasattr(os, "wait4"):
+        sys.exit("--measure-memory requires os.wait4 on this platform")
+    if a.jobs_file and not os.path.isfile(a.jobs_file):
+        sys.exit("jobs file not found: %s" % a.jobs_file)
     config_path = os.path.join(a.out, "parallel-config.json")
     config = dict(data_dir=a.data_dir, inst_dir=inst_dir, out=a.out,
                   cbc=a.cbc, sec=a.sec, nodes=a.nodes, threads=a.threads,
-                  args=a.args or "")
+                  args=a.args or "", stats=a.stats, save_solutions=a.save_solutions,
+                  measure_memory=a.measure_memory, jobs=a.jobs,
+                  memory_budget_gib=a.memory_budget_gib,
+                  min_available_gib=a.min_available_gib)
+    if a.memory_budget_gib is not None:
+        config["memory_estimates_gib"] = estimates
+    if a.stats:
+        os.makedirs(os.path.join(a.out, "stats"), exist_ok=True)
+    if a.save_solutions:
+        os.makedirs(os.path.join(a.out, "solutions"), exist_ok=True)
+    if a.measure_memory:
+        os.makedirs(os.path.join(a.out, "resources"), exist_ok=True)
     with open(config_path, "w") as f:
         json.dump(config, f, indent=2)
-    command = [parallel, "--jobs", str(a.jobs), "--joblog",
+    if a.memory_budget_gib is not None:
+        print("dispatching %d instances with %.2f GiB estimated memory budget"
+              % (len(names), a.memory_budget_gib), file=sys.stderr)
+        dispatch_memory_budgeted(names, estimates, config_path, a.out, a.jobs,
+                                 a.memory_budget_gib, a.min_available_gib)
+        print("logs in", a.out)
+        return
+    command = [parallel, "--jobs", a.jobs_file or str(a.jobs), "--joblog",
                os.path.join(a.out, "parallel.joblog"),
                sys.executable, os.path.abspath(__file__), "_run-one",
                config_path, "{}",
                ":::"] + names
-    print("dispatching %d instances with GNU parallel (%d jobs)" % (len(names), a.jobs),
+    print("dispatching %d instances with GNU parallel (jobs: %s)"
+          % (len(names), a.jobs_file or a.jobs),
           file=sys.stderr)
     result = subprocess.run(command)
     if result.returncode:
@@ -487,20 +730,34 @@ def cmd_run_one(a):
     if config["nodes"] is not None:
         command.extend(["-maxNodes", str(config["nodes"])])
     command.extend(config["args"].split())
+    if config.get("stats"):
+        command.extend(["-csvStatistics", os.path.join(config["out"], "stats", name + ".stats.csv")])
     command.append("-solve")
+    if config.get("stats"):
+        command.append("-writeStatistics")
+    if config.get("save_solutions"):
+        command.extend(["-solu", os.path.join(config["out"], "solutions", name + ".sol")])
     with open(log, "w") as f:
         f.write("# cmd: %s\n# limit: %g\n" % (" ".join(command), sec))
         f.flush()
         try:
-            result = subprocess.run(command, stdout=f, stderr=subprocess.STDOUT,
-                                    timeout=sec * 1.5 + 30)
+            if config.get("measure_memory"):
+                result = run_with_peak_rss(
+                    command, f, sec * 1.5 + 30,
+                    os.path.join(config["out"], "resources", name + ".tsv"))
+            else:
+                result = subprocess.run(command, stdout=f, stderr=subprocess.STDOUT,
+                                        timeout=sec * 1.5 + 30)
         except subprocess.TimeoutExpired:
             f.write("\n# HARD KILL\n")
-            print("timed out: %s" % name, flush=True)
-            return
+            raise SystemExit("hard timeout: %s" % name)
         f.write("\n# exit_code: %d\n" % result.returncode)
     if result.returncode:
         raise SystemExit(result.returncode)
+    if config.get("stats") and not os.path.isfile(os.path.join(config["out"], "stats", name + ".stats.csv")):
+        raise SystemExit("missing statistics: %s" % name)
+    if config.get("save_solutions") and not os.path.isfile(os.path.join(config["out"], "solutions", name + ".sol")):
+        raise SystemExit("missing solution file: %s" % name)
     print("completed: %s" % name, flush=True)
 
 
@@ -889,11 +1146,25 @@ def main():
     r.add_argument("--sec", type=float, help="time limit (default: limits.tsv, else 120)")
     r.add_argument("--nodes", type=int, help="optional -maxNodes")
     r.add_argument("--threads", type=int, default=1)
-    r.add_argument("--jobs", type=int, default=os.cpu_count())
+    r.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
+    r.add_argument("--jobs-file", help="GNU parallel job-count file, re-read as jobs complete")
+    r.add_argument("--measure-memory", action="store_true", help="record each CBC process's peak RSS")
+    r.add_argument("--memory-budget-gib", type=float, help="maximum sum of estimated running-job memory")
+    r.add_argument("--memory-estimates", help="TSV with instance and memory_gib columns")
+    r.add_argument("--unknown-memory-gib", type=float, help="reservation for instances without an estimate")
+    r.add_argument("--min-available-gib", type=float, help="free-memory reserve required before starting a job")
     r.add_argument("--args", help="extra cbc arguments, one quoted string")
+    r.add_argument("--stats", action="store_true", help="save per-instance root and cut-generator statistics")
+    r.add_argument("--save-solutions", action="store_true", help="save per-instance CBC solution files")
     r.add_argument("--inst-dir", help="directory of <name>.mps.gz (default: <data-dir>/mips)")
     r.add_argument("patterns", nargs="*", help="instance name globs")
     r.set_defaults(fn=cmd_run)
+
+    m = sub.add_parser("memory-estimates", help="build reservations from observed peak RSS")
+    m.add_argument("--factor", type=float, default=1.5, help="multiply observed peaks by this safety factor")
+    m.add_argument("--out", required=True, help="new TSV path for the estimates")
+    m.add_argument("dirs", nargs="+", help="experiment directories containing resources/*.tsv")
+    m.set_defaults(fn=cmd_memory_estimates)
 
     w = sub.add_parser("_run-one", help=argparse.SUPPRESS)
     w.add_argument("config")

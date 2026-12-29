@@ -1239,7 +1239,7 @@ void applyHeuristicControl(CbcHeuristic &h, CbcParameters &parameters, const Heu
     h.setNumberNodes(parameters[id.nodes]->intVal());
 }
 
-void addKernelPump(CbcModel &model, CbcParameters &parameters)
+void addKernelPump(CbcModel &model, CbcParameters &parameters, int position)
 {
   CbcHeuristicKernelPump heuristic(model);
   heuristic.setKernelObjective(static_cast< CbcHeuristicKernelPump::KernelObjective >(
@@ -1263,7 +1263,7 @@ void addKernelPump(CbcModel &model, CbcParameters &parameters)
   applyHeuristicControl(heuristic, parameters, hcIdsKERNELPUMP);
   if (heuristic.scheduleMode() != HeuristicScheduleMode::Legacy)
     heuristic.enableTreeCalls();
-  model.addHeuristic(&heuristic);
+  model.addHeuristic(&heuristic, NULL, position);
 }
 } // namespace
 
@@ -1490,10 +1490,7 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
   const int useKernelPump = parameters[CbcParam::KERNELPUMP]->modeVal();
   const bool kernelPumpEnabled = useKernelPump >= kType && useKernelPump <= kType + 1;
   const bool kernelPumpAfterFPump = parameters[CbcParam::KERNELPUMPORDER]->modeVal() == 1;
-  if (kernelPumpEnabled && !kernelPumpAfterFPump) {
-    addKernelPump(*model, parameters);
-    anyToDo = true;
-  }
+  int kernelPumpPosition = model->numberHeuristics();
   // FPump done first as it only works if no solution
   if (fpumpEnabled && !sppGraspDisablesFpump) {
     anyToDo = true;
@@ -1697,8 +1694,9 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
         fpumpClone->setFeasibilityJumpFallback(fjClone);
     }
   }
-  if (kernelPumpEnabled && kernelPumpAfterFPump) {
-    addKernelPump(*model, parameters);
+  if (kernelPumpEnabled) {
+    if (kernelPumpAfterFPump)
+      kernelPumpPosition = model->numberHeuristics();
     anyToDo = true;
   }
   if (useRounding >= type && useRounding >= kType && useRounding <= kType + 1) {
@@ -2116,6 +2114,10 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     model->setMaximumSavedSolutions(5);
     anyToDo = true;
   }
+  // Inserted last: addHeuristic seeds by position, so inserting it earlier
+  // would change the random seed of every heuristic added after it.
+  if (kernelPumpEnabled)
+    addKernelPump(*model, parameters, kernelPumpPosition);
   int heurSwitches = parameters[CbcParam::HEUROPTIONS]->intVal() % 100;
   if (heurSwitches) {
     for (int iHeur = 0; iHeur < model->numberHeuristics(); iHeur++) {

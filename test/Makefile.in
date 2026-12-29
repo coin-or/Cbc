@@ -104,10 +104,11 @@ noinst_PROGRAMS = cbc_validate_sol$(EXEEXT) mip-c-solve$(EXEEXT) \
 	progress-callback-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
 	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) \
 	sos-capi-test$(EXEEXT) preprocess-optimum-test$(EXEEXT) \
-	bkclique-bench$(EXEEXT) clqext-bench$(EXEEXT) \
-	zerohalf-bench$(EXEEXT) probing-bench$(EXEEXT) \
-	gomory-bench$(EXEEXT) lagomory-bench$(EXEEXT) \
-	landp-bench$(EXEEXT) twomir-bench$(EXEEXT) mir2-bench$(EXEEXT) \
+	kernel-pump-test$(EXEEXT) bkclique-bench$(EXEEXT) \
+	clqext-bench$(EXEEXT) zerohalf-bench$(EXEEXT) \
+	probing-bench$(EXEEXT) gomory-bench$(EXEEXT) \
+	lagomory-bench$(EXEEXT) landp-bench$(EXEEXT) \
+	twomir-bench$(EXEEXT) mir2-bench$(EXEEXT) \
 	impclique-explore$(EXEEXT) impclique-bench$(EXEEXT) \
 	impclique-vs-clique-bench$(EXEEXT) \
 	impclique-real-bench$(EXEEXT) mip-root-replay$(EXEEXT) \
@@ -168,6 +169,9 @@ am_impclique_vs_clique_bench_OBJECTS =  \
 impclique_vs_clique_bench_OBJECTS =  \
 	$(am_impclique_vs_clique_bench_OBJECTS)
 impclique_vs_clique_bench_DEPENDENCIES = ../src/libCbc.la
+am_kernel_pump_test_OBJECTS = kernel-pump-test.$(OBJEXT)
+kernel_pump_test_OBJECTS = $(am_kernel_pump_test_OBJECTS)
+kernel_pump_test_DEPENDENCIES = ../src/libCbc.la
 am_lagomory_bench_OBJECTS = lagomory-bench.$(OBJEXT)
 lagomory_bench_OBJECTS = $(am_lagomory_bench_OBJECTS)
 lagomory_bench_DEPENDENCIES = ../src/libCbc.la
@@ -256,8 +260,8 @@ am__depfiles_remade = ./$(DEPDIR)/bkclique-bench.Po \
 	./$(DEPDIR)/impclique-explore.Po \
 	./$(DEPDIR)/impclique-real-bench.Po \
 	./$(DEPDIR)/impclique-vs-clique-bench.Po \
-	./$(DEPDIR)/lagomory-bench.Po ./$(DEPDIR)/landp-bench.Po \
-	./$(DEPDIR)/lazy-constraint-test.Po \
+	./$(DEPDIR)/kernel-pump-test.Po ./$(DEPDIR)/lagomory-bench.Po \
+	./$(DEPDIR)/landp-bench.Po ./$(DEPDIR)/lazy-constraint-test.Po \
 	./$(DEPDIR)/lp-relaxation-test.Po ./$(DEPDIR)/mip-c-solve.Po \
 	./$(DEPDIR)/mip-debug-cuts.Po ./$(DEPDIR)/mip-root-replay.Po \
 	./$(DEPDIR)/mipstart-test.Po ./$(DEPDIR)/mir2-bench.Po \
@@ -295,7 +299,8 @@ SOURCES = $(bkclique_bench_SOURCES) $(capi_io_test_SOURCES) \
 	$(final_bound_test_SOURCES) $(gomory_bench_SOURCES) \
 	$(impclique_bench_SOURCES) $(impclique_explore_SOURCES) \
 	$(impclique_real_bench_SOURCES) \
-	$(impclique_vs_clique_bench_SOURCES) $(lagomory_bench_SOURCES) \
+	$(impclique_vs_clique_bench_SOURCES) \
+	$(kernel_pump_test_SOURCES) $(lagomory_bench_SOURCES) \
 	$(landp_bench_SOURCES) $(lazy_constraint_test_SOURCES) \
 	$(lp_relaxation_test_SOURCES) $(mip_c_solve_SOURCES) \
 	$(mip_debug_cuts_SOURCES) $(mip_root_replay_SOURCES) \
@@ -520,7 +525,7 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
 	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT) \
-	preprocess-optimum-test$(EXEEXT)
+	preprocess-optimum-test$(EXEEXT) kernel-pump-test$(EXEEXT)
 
 cbc_validate_sol_SOURCES = cbc_validate_sol.cpp
 cbc_validate_sol_LDADD = ../src/libCbc.la
@@ -541,6 +546,8 @@ capi_io_test_SOURCES = capi-io-test.cpp
 capi_io_test_LDADD = ../src/libCbc.la
 progress_callback_test_SOURCES = progress-callback-test.cpp
 progress_callback_test_LDADD = ../src/libCbc.la
+kernel_pump_test_SOURCES = kernel-pump-test.cpp
+kernel_pump_test_LDADD = ../src/libCbc.la
 
 ########################################################################
 #           Row-cut-debugger diagnostic for wrong-answer bugs          #
@@ -1499,6 +1506,10 @@ impclique-vs-clique-bench$(EXEEXT): $(impclique_vs_clique_bench_OBJECTS) $(impcl
 	@rm -f impclique-vs-clique-bench$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(impclique_vs_clique_bench_OBJECTS) $(impclique_vs_clique_bench_LDADD) $(LIBS)
 
+kernel-pump-test$(EXEEXT): $(kernel_pump_test_OBJECTS) $(kernel_pump_test_DEPENDENCIES) $(EXTRA_kernel_pump_test_DEPENDENCIES) 
+	@rm -f kernel-pump-test$(EXEEXT)
+	$(AM_V_CXXLD)$(CXXLINK) $(kernel_pump_test_OBJECTS) $(kernel_pump_test_LDADD) $(LIBS)
+
 lagomory-bench$(EXEEXT): $(lagomory_bench_OBJECTS) $(lagomory_bench_DEPENDENCIES) $(EXTRA_lagomory_bench_DEPENDENCIES) 
 	@rm -f lagomory-bench$(EXEEXT)
 	$(AM_V_CXXLD)$(CXXLINK) $(lagomory_bench_OBJECTS) $(lagomory_bench_LDADD) $(LIBS)
@@ -1601,6 +1612,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/impclique-explore.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/impclique-real-bench.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/impclique-vs-clique-bench.Po@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/kernel-pump-test.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/lagomory-bench.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/landp-bench.Po@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/lazy-constraint-test.Po@am__quote@ # am--include-marker
@@ -1762,6 +1774,7 @@ distclean: distclean-am
 	-rm -f ./$(DEPDIR)/impclique-explore.Po
 	-rm -f ./$(DEPDIR)/impclique-real-bench.Po
 	-rm -f ./$(DEPDIR)/impclique-vs-clique-bench.Po
+	-rm -f ./$(DEPDIR)/kernel-pump-test.Po
 	-rm -f ./$(DEPDIR)/lagomory-bench.Po
 	-rm -f ./$(DEPDIR)/landp-bench.Po
 	-rm -f ./$(DEPDIR)/lazy-constraint-test.Po
@@ -1840,6 +1853,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f ./$(DEPDIR)/impclique-explore.Po
 	-rm -f ./$(DEPDIR)/impclique-real-bench.Po
 	-rm -f ./$(DEPDIR)/impclique-vs-clique-bench.Po
+	-rm -f ./$(DEPDIR)/kernel-pump-test.Po
 	-rm -f ./$(DEPDIR)/lagomory-bench.Po
 	-rm -f ./$(DEPDIR)/landp-bench.Po
 	-rm -f ./$(DEPDIR)/lazy-constraint-test.Po

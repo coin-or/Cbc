@@ -68,6 +68,7 @@ libCbc_la_SOURCES = \
 	CbcHeuristicFeasibilityJump.cpp CbcHeuristicFeasibilityJump.hpp \
 	feasibilityjump.hh \
 	CbcHeuristicGreedy.cpp CbcHeuristicGreedy.hpp \
+	CbcHeuristicKernelPump.cpp CbcHeuristicKernelPump.hpp \
 	CbcHeuristicLocal.cpp CbcHeuristicLocal.hpp \
 	CbcHeuristicPivotAndFix.cpp CbcHeuristicPivotAndFix.hpp \
 	CbcHeuristicSppGrasp.cpp CbcHeuristicSppGrasp.hpp \
@@ -218,6 +219,7 @@ includecoin_HEADERS = \
 	CbcHeuristicFPump.hpp \
 	CbcHeuristicFeasibilityJump.hpp \
 	CbcHeuristicGreedy.hpp \
+	CbcHeuristicKernelPump.hpp \
 	CbcHeuristicLocal.hpp \
 	CbcHeuristicPivotAndFix.hpp \
 	CbcHeuristicSppGrasp.hpp \

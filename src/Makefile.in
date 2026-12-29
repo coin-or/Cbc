@@ -182,7 +182,9 @@ am_libCbc_la_OBJECTS = libCbc_la-CbcBab.lo \
 	libCbc_la-CbcHeuristicDiveVectorLength.lo \
 	libCbc_la-CbcHeuristicFPump.lo \
 	libCbc_la-CbcHeuristicFeasibilityJump.lo \
-	libCbc_la-CbcHeuristicGreedy.lo libCbc_la-CbcHeuristicLocal.lo \
+	libCbc_la-CbcHeuristicGreedy.lo \
+	libCbc_la-CbcHeuristicKernelPump.lo \
+	libCbc_la-CbcHeuristicLocal.lo \
 	libCbc_la-CbcHeuristicPivotAndFix.lo \
 	libCbc_la-CbcHeuristicSppGrasp.lo \
 	libCbc_la-CbcHeuristicRandRound.lo \
@@ -286,6 +288,7 @@ am__depfiles_remade = ./$(DEPDIR)/cbc-CoinSolve.Po \
 	./$(DEPDIR)/libCbc_la-CbcHeuristicFPump.Plo \
 	./$(DEPDIR)/libCbc_la-CbcHeuristicFeasibilityJump.Plo \
 	./$(DEPDIR)/libCbc_la-CbcHeuristicGreedy.Plo \
+	./$(DEPDIR)/libCbc_la-CbcHeuristicKernelPump.Plo \
 	./$(DEPDIR)/libCbc_la-CbcHeuristicLocal.Plo \
 	./$(DEPDIR)/libCbc_la-CbcHeuristicPivotAndFix.Plo \
 	./$(DEPDIR)/libCbc_la-CbcHeuristicRENS.Plo \
@@ -628,6 +631,7 @@ libCbc_la_SOURCES = \
 	CbcHeuristicFeasibilityJump.cpp CbcHeuristicFeasibilityJump.hpp \
 	feasibilityjump.hh \
 	CbcHeuristicGreedy.cpp CbcHeuristicGreedy.hpp \
+	CbcHeuristicKernelPump.cpp CbcHeuristicKernelPump.hpp \
 	CbcHeuristicLocal.cpp CbcHeuristicLocal.hpp \
 	CbcHeuristicPivotAndFix.cpp CbcHeuristicPivotAndFix.hpp \
 	CbcHeuristicSppGrasp.cpp CbcHeuristicSppGrasp.hpp \
@@ -765,6 +769,7 @@ includecoin_HEADERS = \
 	CbcHeuristicFPump.hpp \
 	CbcHeuristicFeasibilityJump.hpp \
 	CbcHeuristicGreedy.hpp \
+	CbcHeuristicKernelPump.hpp \
 	CbcHeuristicLocal.hpp \
 	CbcHeuristicPivotAndFix.hpp \
 	CbcHeuristicSppGrasp.hpp \
@@ -1003,6 +1008,7 @@ distclean-compile:
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/libCbc_la-CbcHeuristicFPump.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/libCbc_la-CbcHeuristicFeasibilityJump.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/libCbc_la-CbcHeuristicGreedy.Plo@am__quote@ # am--include-marker
+@AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/libCbc_la-CbcHeuristicKernelPump.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/libCbc_la-CbcHeuristicLocal.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/libCbc_la-CbcHeuristicPivotAndFix.Plo@am__quote@ # am--include-marker
 @AMDEP_TRUE@@am__include@ @am__quote@./$(DEPDIR)/libCbc_la-CbcHeuristicRENS.Plo@am__quote@ # am--include-marker
@@ -1404,6 +1410,13 @@ libCbc_la-CbcHeuristicGreedy.lo: CbcHeuristicGreedy.cpp
 @AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='CbcHeuristicGreedy.cpp' object='libCbc_la-CbcHeuristicGreedy.lo' libtool=yes @AMDEPBACKSLASH@
 @AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
 @am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(LIBTOOL) $(AM_V_lt) --tag=CXX $(AM_LIBTOOLFLAGS) $(LIBTOOLFLAGS) --mode=compile $(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libCbc_la_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -c -o libCbc_la-CbcHeuristicGreedy.lo `test -f 'CbcHeuristicGreedy.cpp' || echo '$(srcdir)/'`CbcHeuristicGreedy.cpp
+
+libCbc_la-CbcHeuristicKernelPump.lo: CbcHeuristicKernelPump.cpp
+@am__fastdepCXX_TRUE@	$(AM_V_CXX)$(LIBTOOL) $(AM_V_lt) --tag=CXX $(AM_LIBTOOLFLAGS) $(LIBTOOLFLAGS) --mode=compile $(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libCbc_la_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -MT libCbc_la-CbcHeuristicKernelPump.lo -MD -MP -MF $(DEPDIR)/libCbc_la-CbcHeuristicKernelPump.Tpo -c -o libCbc_la-CbcHeuristicKernelPump.lo `test -f 'CbcHeuristicKernelPump.cpp' || echo '$(srcdir)/'`CbcHeuristicKernelPump.cpp
+@am__fastdepCXX_TRUE@	$(AM_V_at)$(am__mv) $(DEPDIR)/libCbc_la-CbcHeuristicKernelPump.Tpo $(DEPDIR)/libCbc_la-CbcHeuristicKernelPump.Plo
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	$(AM_V_CXX)source='CbcHeuristicKernelPump.cpp' object='libCbc_la-CbcHeuristicKernelPump.lo' libtool=yes @AMDEPBACKSLASH@
+@AMDEP_TRUE@@am__fastdepCXX_FALSE@	DEPDIR=$(DEPDIR) $(CXXDEPMODE) $(depcomp) @AMDEPBACKSLASH@
+@am__fastdepCXX_FALSE@	$(AM_V_CXX@am__nodep@)$(LIBTOOL) $(AM_V_lt) --tag=CXX $(AM_LIBTOOLFLAGS) $(LIBTOOLFLAGS) --mode=compile $(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libCbc_la_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -c -o libCbc_la-CbcHeuristicKernelPump.lo `test -f 'CbcHeuristicKernelPump.cpp' || echo '$(srcdir)/'`CbcHeuristicKernelPump.cpp
 
 libCbc_la-CbcHeuristicLocal.lo: CbcHeuristicLocal.cpp
 @am__fastdepCXX_TRUE@	$(AM_V_CXX)$(LIBTOOL) $(AM_V_lt) --tag=CXX $(AM_LIBTOOLFLAGS) $(LIBTOOLFLAGS) --mode=compile $(CXX) $(DEFS) $(DEFAULT_INCLUDES) $(INCLUDES) $(libCbc_la_CPPFLAGS) $(CPPFLAGS) $(AM_CXXFLAGS) $(CXXFLAGS) -MT libCbc_la-CbcHeuristicLocal.lo -MD -MP -MF $(DEPDIR)/libCbc_la-CbcHeuristicLocal.Tpo -c -o libCbc_la-CbcHeuristicLocal.lo `test -f 'CbcHeuristicLocal.cpp' || echo '$(srcdir)/'`CbcHeuristicLocal.cpp
@@ -1949,6 +1962,7 @@ distclean: distclean-am
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicFPump.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicFeasibilityJump.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicGreedy.Plo
+	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicKernelPump.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicLocal.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicPivotAndFix.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicRENS.Plo
@@ -2093,6 +2107,7 @@ maintainer-clean: maintainer-clean-am
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicFPump.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicFeasibilityJump.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicGreedy.Plo
+	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicKernelPump.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicLocal.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicPivotAndFix.Plo
 	-rm -f ./$(DEPDIR)/libCbc_la-CbcHeuristicRENS.Plo

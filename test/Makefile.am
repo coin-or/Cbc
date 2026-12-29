@@ -28,7 +28,7 @@ AM_LDFLAGS = $(LT_LDFLAGS)
 QUICK_TESTS = lazy-constraint-test$(EXEEXT) mipstart-test$(EXEEXT) \
 	coefstr-test$(EXEEXT) row-activity-test$(EXEEXT) cbcmain1-test$(EXEEXT) \
 	setparam-override-test$(EXEEXT) capi-io-test$(EXEEXT) sos-capi-test$(EXEEXT) \
-	preprocess-optimum-test$(EXEEXT)
+	preprocess-optimum-test$(EXEEXT) kernel-pump-test$(EXEEXT)
 
 test: $(QUICK_TESTS)
 	@for t in $(QUICK_TESTS); do \
@@ -101,7 +101,7 @@ sanity-test: cbc_validate_sol$(EXEEXT)
 noinst_PROGRAMS = cbc_validate_sol mip-c-solve mip-debug-cuts lp-relaxation-test \
 	lazy-constraint-test mipstart-test coefstr-test rowred-test row-activity-test final-bound-test progress-callback-test \
 	cbcmain1-test setparam-override-test capi-io-test sos-capi-test \
-	preprocess-optimum-test \
+	preprocess-optimum-test kernel-pump-test \
 	bkclique-bench clqext-bench zerohalf-bench probing-bench gomory-bench \
 	lagomory-bench landp-bench \
 	twomir-bench mir2-bench impclique-explore impclique-bench impclique-vs-clique-bench \
@@ -135,6 +135,10 @@ capi_io_test_LDADD = ../src/libCbc.la
 progress_callback_test_SOURCES = progress-callback-test.cpp
 
 progress_callback_test_LDADD = ../src/libCbc.la
+
+kernel_pump_test_SOURCES = kernel-pump-test.cpp
+
+kernel_pump_test_LDADD = ../src/libCbc.la
 
 ########################################################################
 #           Row-cut-debugger diagnostic for wrong-answer bugs          #

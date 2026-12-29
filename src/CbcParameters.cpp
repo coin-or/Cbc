@@ -700,6 +700,12 @@ void CbcParameters::addCbcParams()
   parameters_[CbcParam::PROGRESSMINCHANGE]->setTopic("Output");
   parameters_[CbcParam::PROGRESSINTERVAL]->setTopic("Output");
   parameters_[CbcParam::RINSCLOSEMAXDIST]->setTopic("Heuristics");
+  for (int code : { CbcParam::KERNELPUMPTIME, CbcParam::KERNELPUMPLAYERS,
+         CbcParam::KERNELPUMPPASSES, CbcParam::KERNELPUMPREFINE,
+         CbcParam::KERNELPUMPONLYNOSOL, CbcParam::KERNELPUMPMAXCALLS,
+         CbcParam::KERNELPUMPOBJECTIVE, CbcParam::KERNELPUMPORDER,
+         CbcParam::KERNELPUMPROOTPLACES })
+    parameters_[code]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPTIME]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPWORK]->setTopic("Heuristics");
   parameters_[CbcParam::SPPGRASPARTIFICIAL]->setTopic("Heuristics");
@@ -890,6 +896,7 @@ void CbcParameters::setDefaults(int strategy)
   parameters_[CbcParam::PUMPROOTPLACES]->setDefault("");
   parameters_[CbcParam::SPPGRASPTUNINGPROFILE]->setDefault("");
   parameters_[CbcParam::JUMPROOTPLACES]->setDefault("");
+  parameters_[CbcParam::KERNELPUMPROOTPLACES]->setDefault("L");
   parameters_[CbcParam::PRIORITYFILE]->setDefault(std::string("priorities.txt"));
   parameters_[CbcParam::SOLUTIONFILE]->setDefault(std::string("opt.sol"));
   parameters_[CbcParam::SOLUTIONBINARYFILE]->setDefault(std::string("solution.file"));
@@ -903,6 +910,8 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::CHECKTIMEFREQ]->setDefault("often");
     parameters_[CbcParam::CUTOFFCONSTRAINT]->setDefault("off");
     parameters_[CbcParam::INTPRINT]->setDefault("normal");
+    parameters_[CbcParam::KERNELPUMPOBJECTIVE]->setDefault("minBinaries");
+    parameters_[CbcParam::KERNELPUMPORDER]->setDefault("before");
     parameters_[CbcParam::NODESTRATEGY]->setDefault("hybrid");
     parameters_[CbcParam::ORBITAL]->setDefault("off");
     parameters_[CbcParam::PREPROCESS]->setDefault("off");
@@ -994,6 +1003,12 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::FEASIBILITYJUMPMAXCALLS]->setDefault(0);
     parameters_[CbcParam::FEASIBILITYJUMPAFTERFPUMP]->setDefault(2);
     parameters_[CbcParam::FPUMPITS]->setDefault(getFeasPumpIters());
+    parameters_[CbcParam::KERNELPUMPLAYERS]->setDefault(10);
+    parameters_[CbcParam::KERNELPUMPPASSES]->setDefault(100);
+    parameters_[CbcParam::KERNELPUMPREFINE]->setDefault(1);
+    parameters_[CbcParam::KERNELPUMPONLYNOSOL]->setDefault(1);
+    parameters_[CbcParam::KERNELPUMPMAXCALLS]->setDefault(0);
+    parameters_[CbcParam::KERNELPUMPTIME]->setDefault(60.0);
     parameters_[CbcParam::FPUMPTUNE]->setDefault(0);
     parameters_[CbcParam::FPUMPTUNE2]->setDefault(0);
     parameters_[CbcParam::HEUROPTIONS]->setDefault(0);
@@ -1129,6 +1144,7 @@ void CbcParameters::setDefaults(int strategy)
     parameters_[CbcParam::DW]->setDefault("off");
     parameters_[CbcParam::FEASIBILITYJUMP]->setDefault("on");
     parameters_[CbcParam::FPUMP]->setDefault("on");
+    parameters_[CbcParam::KERNELPUMP]->setDefault("off");
     parameters_[CbcParam::GREEDY]->setDefault("on");
     parameters_[CbcParam::HEURISTICSTRATEGY]->setDefault("off");
     parameters_[CbcParam::LOCALTREE]->setDefault("off");
@@ -2046,12 +2062,39 @@ void CbcParameters::addCbcSolverStrParams()
     "(feasibilityJumpDepth) or its use as Feasibility Pump's "
     "failure-recovery fallback (feasibilityJumpAfterFPump).",
     CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KERNELPUMPROOTPLACES]->setup(
+    "kernelPumpRootPlaces",
+    "Root moments at which the Kernel Pump runs",
+    "A string of single-letter codes: 'L' pre-processed LP solution, before "
+    "any cuts (default); 'c' between cut rounds; 'C' after root cut "
+    "generation. Each listed moment runs the heuristic at most once, e.g. "
+    "'LC'. Running in the tree is controlled by kernelPumpSchedule. See "
+    "also kernelPumpOrder for the position relative to Feasibility Pump.",
+    CoinParam::displayPriorityLow);
 }
 // ###########################################################################
 // ###########################################################################
 
 void CbcParameters::addCbcSolverKwdParams()
 {
+  parameters_[CbcParam::KERNELPUMPOBJECTIVE]->setup(
+    "kernelPumpObjective", "Objective of the Kernel Pump LPs",
+    "minBinaries (default): minimise the sum of the binary variables; "
+    "maxBinaries: maximise it; original: the problem's objective.",
+    CoinParam::displayPriorityLow);
+  parameters_[CbcParam::KERNELPUMPOBJECTIVE]->appendKwd("original", 0);
+  parameters_[CbcParam::KERNELPUMPOBJECTIVE]->appendKwd("minBinaries", 1);
+  parameters_[CbcParam::KERNELPUMPOBJECTIVE]->appendKwd("maxBinaries", 2);
+
+  parameters_[CbcParam::KERNELPUMPORDER]->setup(
+    "kernelPumpOrder", "Kernel Pump position relative to Feasibility Pump",
+    "before (default): the Kernel Pump is tried first; after: Feasibility "
+    "Pump is tried first. With kernelPumpOnlyNoSol on, the second one is "
+    "only tried if the first found no solution.",
+    CoinParam::displayPriorityLow);
+  parameters_[CbcParam::KERNELPUMPORDER]->appendKwd("before", 0);
+  parameters_[CbcParam::KERNELPUMPORDER]->appendKwd("after", 1);
   for (int code = CbcParam::FIRSTKWDPARAM + 1;
     code < CbcParam::LASTKWDPARAM; code++) {
     getParam(code)->setPushFunc(CbcParamUtils::pushCbcSolverKwdParam);
@@ -2506,6 +2549,13 @@ void CbcParameters::addCbcSolverDblParams()
     -COIN_DBL_MAX, COIN_DBL_MAX,
     "A value of 0.0 means off. Otherwise, add a constraint forcing objective "
     "below this value in feasibility pump",
+    CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KERNELPUMPTIME]->setup(
+    "kernelPumpTime", "Time limit per call of the Kernel Pump heuristic",
+    0.0, 1.0e10,
+    "Seconds, shared equally among the kernel and bucket subproblems. The "
+    "time left in the solve (seconds) also limits each call.",
     CoinParam::displayPriorityLow);
 
   parameters_[CbcParam::SPPGRASPTIME]->setup(
@@ -3224,6 +3274,32 @@ void CbcParameters::addCbcSolverIntParams()
     "to restore the older FJ-runs-first behavior, e.g. to isolate "
     "FPump's own behavior or when FJ's cheap, eager first attempt is "
     "specifically wanted regardless of FPump's outcome.",
+    CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KERNELPUMPLAYERS]->setup(
+    "kernelPumpLayers", "Distance-to-integrality layers of the Kernel Pump",
+    1, 1000,
+    "The binaries are split into at most this many plus one layers, each "
+    "split by reduced-cost sign: the first group is the initial kernel and "
+    "the others are the buckets.",
+    CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KERNELPUMPPASSES]->setup(
+    "kernelPumpPasses", "Feasibility Pump passes per Kernel Pump subproblem",
+    1, 100000, "", CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KERNELPUMPREFINE]->setup(
+    "kernelPumpRefine", "Enlarge the initial kernel until its LP is feasible (0/1)",
+    0, 1, "", CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KERNELPUMPONLYNOSOL]->setup(
+    "kernelPumpOnlyNoSol", "Only run the Kernel Pump while there is no solution (0/1)",
+    0, 1, "", CoinParam::displayPriorityLow);
+
+  parameters_[CbcParam::KERNELPUMPMAXCALLS]->setup(
+    "kernelPumpMaxCalls", "Maximum number of Kernel Pump runs (0: unlimited)",
+    0, COIN_INT_MAX,
+    "Root runs are already limited to one per moment in kernelPumpRootPlaces.",
     CoinParam::displayPriorityLow);
 
   parameters_[CbcParam::FPUMPITS]->setup(
@@ -4505,6 +4581,14 @@ void CbcParameters::addCbcSolverHeurParams()
     "matters on its own, since without one no primal bound (and hence no "
     "gap, no objective-based fixing) is available at all. " HEURISTICS_LONGHELP);
 
+  parameters_[CbcParam::KERNELPUMP]->setup(
+    "kernelPump", "Whether to use the Kernel Pump heuristic",
+    "Feasibility heuristic of Assuncao, Urrutia and Santos: the binary "
+    "variables are split into a kernel and buckets using the LP solution, "
+    "and Feasibility Pump is run on growing restrictions of the problem "
+    "until a solution is found. Off by default. See the other kernelPump* "
+    "parameters. " HEURISTICS_LONGHELP);
+
   parameters_[CbcParam::FPUMP]->setup(
     "feas!ibilityPump", "Whether to try Feasibility Pump",
     "This switches on feasibility pump heuristic at root. This is due to "
@@ -4621,6 +4705,7 @@ void CbcParameters::addCbcSolverHeurParams()
     case CbcParam::FEASIBILITYJUMP:
     case CbcParam::FPUMP:
     case CbcParam::GREEDY:
+    case CbcParam::KERNELPUMP:
     case CbcParam::NAIVE:
     case CbcParam::PIVOTANDFIX:
     case CbcParam::PIVOTANDCOMPLEMENT:

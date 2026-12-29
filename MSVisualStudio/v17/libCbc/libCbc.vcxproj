@@ -243,6 +243,7 @@
     <ClCompile Include="..\..\..\src\CbcHeuristicDiveConfigurable.cpp" />
     <ClCompile Include="..\..\..\src\CbcDiveScheduler.cpp" />
     <ClCompile Include="..\..\..\src\CbcHeuristicFeasibilityJump.cpp" />
+    <ClCompile Include="..\..\..\src\CbcHeuristicKernelPump.cpp" />
     <ClCompile Include="..\..\..\src\CbcLpParamScorer.cpp" />
     <ClCompile Include="..\..\..\src\CbcPostprocessRepair.cpp" />
     <ClCompile Include="..\..\..\src\CbcProblemClassifier.cpp" />

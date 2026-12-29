@@ -25,6 +25,7 @@
 #include "CbcHeuristicDW.hpp"
 #include "CbcHeuristicFPump.hpp"
 #include "CbcHeuristicFeasibilityJump.hpp"
+#include "CbcHeuristicKernelPump.hpp"
 #include "CbcHeuristicGreedy.hpp"
 #include "CbcHeuristicSppGrasp.hpp"
 #include "CbcHeuristicRINS.hpp"
@@ -1237,6 +1238,33 @@ void applyHeuristicControl(CbcHeuristic &h, CbcParameters &parameters, const Heu
   if (!parameters[id.nodes]->isAuto())
     h.setNumberNodes(parameters[id.nodes]->intVal());
 }
+
+void addKernelPump(CbcModel &model, CbcParameters &parameters)
+{
+  CbcHeuristicKernelPump heuristic(model);
+  heuristic.setKernelObjective(static_cast< CbcHeuristicKernelPump::KernelObjective >(
+    parameters[CbcParam::KERNELPUMPOBJECTIVE]->modeVal()));
+  heuristic.setNumberLayers(parameters[CbcParam::KERNELPUMPLAYERS]->intVal());
+  heuristic.setMaximumPasses(parameters[CbcParam::KERNELPUMPPASSES]->intVal());
+  heuristic.setMaximumTime(parameters[CbcParam::KERNELPUMPTIME]->dblVal());
+  heuristic.setRefineKernel(parameters[CbcParam::KERNELPUMPREFINE]->intVal() != 0);
+  const bool onlyNoSol = parameters[CbcParam::KERNELPUMPONLYNOSOL]->intVal() != 0;
+  heuristic.setSkipIfHasIncumbent(onlyNoSol);
+  if (onlyNoSol)
+    heuristic.setMaxSolutionsToStart(0);
+  heuristic.setMaxInvocations(parameters[CbcParam::KERNELPUMPMAXCALLS]->intVal());
+  const std::string &rootPlaces = parameters[CbcParam::KERNELPUMPROOTPLACES]->strVal();
+  heuristic.setRootHooks(rootPlaces);
+  // whereFrom 1 (between root cut rounds) is not in the default mask.
+  if (rootPlaces.find('c') != std::string::npos)
+    heuristic.setWhereFrom(heuristic.whereFrom() | (1 << 1));
+  // In the tree only when a schedule was asked for; every node is too often.
+  heuristic.control().setEveryK(100);
+  applyHeuristicControl(heuristic, parameters, hcIdsKERNELPUMP);
+  if (heuristic.scheduleMode() != HeuristicScheduleMode::Legacy)
+    heuristic.enableTreeCalls();
+  model.addHeuristic(&heuristic);
+}
 } // namespace
 
 int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
@@ -1457,6 +1485,15 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
     // fall back to it -- see feasibilityJumpAfterFPump.
     fjCloneIndex = model->numberHeuristics() - 1;
   }
+  // Kernel Pump: its position relative to FPump is the order of addition,
+  // which the root heuristic loops preserve.
+  const int useKernelPump = parameters[CbcParam::KERNELPUMP]->modeVal();
+  const bool kernelPumpEnabled = useKernelPump >= kType && useKernelPump <= kType + 1;
+  const bool kernelPumpAfterFPump = parameters[CbcParam::KERNELPUMPORDER]->modeVal() == 1;
+  if (kernelPumpEnabled && !kernelPumpAfterFPump) {
+    addKernelPump(*model, parameters);
+    anyToDo = true;
+  }
   // FPump done first as it only works if no solution
   if (fpumpEnabled && !sppGraspDisablesFpump) {
     anyToDo = true;
@@ -1659,6 +1696,10 @@ int doHeuristics(CbcModel *model, int type, CbcParameters &parameters,
       if (fjClone && fpumpClone)
         fpumpClone->setFeasibilityJumpFallback(fjClone);
     }
+  }
+  if (kernelPumpEnabled && kernelPumpAfterFPump) {
+    addKernelPump(*model, parameters);
+    anyToDo = true;
   }
   if (useRounding >= type && useRounding >= kType && useRounding <= kType + 1) {
     CbcRounding heuristic1(*model);

@@ -14026,6 +14026,8 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
           break;
         case CbcParam::FEASIBILITYJUMP:
           break;
+        case CbcParam::KERNELPUMP:
+          break;
         case CbcParam::CUTSTRATEGY:
           gomoryMode = mode;
           probingMode = mode;
@@ -15843,6 +15845,7 @@ int CbcSolver::run(std::deque< std::string > inputQueue,
         } break;
         case CbcParam::PUMPROOTPLACES:
         case CbcParam::JUMPROOTPLACES:
+        case CbcParam::KERNELPUMPROOTPLACES:
         case CbcParam::SPPGRASPTUNINGPROFILE:
           if ((status = cbcParam->readValue(inputQueue, field, &message))) {
             printGeneralMessage(model_, message);

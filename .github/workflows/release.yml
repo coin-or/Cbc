@@ -1,13 +1,34 @@
 ---
-name: Create Release
+name: Release
+
+# Creates a GitHub release when a tag is pushed. The release assets themselves
+# are built by linux-ci.yml / windows-ci.yml / windows-msvs-ci.yml on the
+# release-created event.
+#
+# To rebuild the assets for an existing release without creating a new tag or
+# release, run this workflow manually with `release_tag` set to the existing
+# release tag. That dispatches the three asset-building workflows from this
+# branch, checking out the release tag as their source ref and uploading the
+# newly built assets with --clobber.
 
 on:
   push:
     tags:
       - 'releases/*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Existing release tag whose assets should be rebuilt (e.g. releases/2.10.14)'
+        required: true
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   create_release:
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-release@v1
@@ -18,3 +39,24 @@ jobs:
           release_name: Release ${{ github.ref }}
           draft: false
           prerelease: false
+
+  rebuild_release_assets:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch standard release-asset builds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          WORKFLOW_REF: ${{ github.ref_name }}
+        run: |
+          gh workflow run linux-ci.yml --ref "$WORKFLOW_REF" \
+            -f "source_ref=$RELEASE_TAG" -f "release_tag=$RELEASE_TAG"
+          gh workflow run windows-ci.yml --ref "$WORKFLOW_REF" \
+            -f "source_ref=$RELEASE_TAG" -f "release_tag=$RELEASE_TAG"
+          gh workflow run windows-msvs-ci.yml --ref "$WORKFLOW_REF" \
+            -f "source_ref=$RELEASE_TAG" -f "release_tag=$RELEASE_TAG"

@@ -109,6 +109,8 @@ jobs:
           docker run --rm -v "$PWD/work:/work" -w /work quay.io/pypa/manylinux_2_34_x86_64 bash -c '
             set -euo pipefail
             source /opt/rh/gcc-toolset-14/enable 2>/dev/null || true
+            git config --global --add safe.directory /work/Cbc
+            git config --global --add safe.directory /work/coinbrew
             bash ./dnf-install \
               openblas-devel suitesparse-devel zlib-devel gcc-gfortran \
               patchelf rsync pkgconfig
@@ -179,6 +181,8 @@ jobs:
           docker run --rm -v "$PWD/work:/work" -w /work quay.io/pypa/manylinux_2_34_aarch64 bash -c '
             set -euo pipefail
             source /opt/rh/gcc-toolset-14/enable 2>/dev/null || true
+            git config --global --add safe.directory /work/Cbc
+            git config --global --add safe.directory /work/coinbrew
             bash ./dnf-install \
               openblas-devel suitesparse-devel zlib-devel gcc-gfortran \
               patchelf rsync pkgconfig
@@ -380,12 +384,9 @@ jobs:
     # MSYSTEM=MINGW64 makes config.guess return x86_64-w64-mingw32 (instead of
     # x86_64-pc-msys), so libtool/configure produce genuine Windows DLLs linked
     # only against system DLLs — not msys-2.0.dll-dependent cygwin-style ones.
-    env:
-      MSYSTEM: MINGW64
-      CHERE_INVOKING: "1"
     defaults:
       run:
-        shell: C:\msys64\usr\bin\bash.exe -l {0}
+        shell: msys2 {0}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -407,19 +408,23 @@ jobs:
           repository: coin-or/coinbrew
           path: work/coinbrew
 
-      - name: Install MinGW64 toolchain + deps
-        run: |
-          pacman-key --init
-          pacman-key --populate msys2
-          pacman -Sy --noconfirm
-          pacman -S --needed --noconfirm \
-            mingw-w64-x86_64-gcc \
-            mingw-w64-x86_64-gcc-fortran \
-            mingw-w64-x86_64-openblas \
-            mingw-w64-x86_64-suitesparse \
-            mingw-w64-x86_64-zlib \
-            mingw-w64-x86_64-pkg-config \
-            make git rsync zip
+      - name: Set up MSYS2 (MINGW64)
+        uses: msys2/setup-msys2@v2
+        with:
+          update: true
+          msystem: MINGW64
+          install: >-
+            base-devel
+            git
+            pkgconf
+            zip
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-gcc-fortran
+            mingw-w64-x86_64-lapack
+            mingw-w64-x86_64-winpthreads
+            mingw-w64-x86_64-readline
+            mingw-w64-x86_64-suitesparse
+            mingw-w64-x86_64-metis
 
       - name: Copy packaging script
         run: cp -p ci-scripts/.github/scripts/package work/

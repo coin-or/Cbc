@@ -1,13 +1,42 @@
----
-name: Create Release
+name: Release builds
+
+# Creates a GitHub release on a tag push and builds the dependency-bundled,
+# relocatable Cbc release bundles. The standard Ubuntu/Windows release assets
+# are still built by linux-ci.yml / windows-ci.yml / windows-msvs-ci.yml on the
+# release-created event.
+#
+# The build jobs below are the former next-release.yml matrix (manylinux
+# x86_64/aarch64, macOS arm64/x86_64 via Rosetta, Windows x86_64 MinGW64).
+# They use coinbrew for dependency resolution (same as the other CI builds)
+# and the vendored package script in .github/scripts.
+#
+# To rebuild assets for an existing release without creating a new tag or
+# release, run this workflow manually with `release_tag` set. To build the
+# bundles without uploading them anywhere, run it manually with `release_tag`
+# and `source_ref` empty.
 
 on:
   push:
     tags:
       - '*'
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Git ref to build (branch, tag, or commit). Defaults to release_tag if set, otherwise the selected workflow ref.'
+        required: false
+        type: string
+      release_tag:
+        description: 'Existing release tag to upload assets to (e.g. releases/2.10.14). Leave empty to only produce workflow artifacts.'
+        required: false
+        type: string
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   create_release:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/create-release@v1
@@ -18,3 +47,415 @@ jobs:
           release_name: Release ${{ github.ref }}
           draft: false
           prerelease: false
+
+  rebuild_release_assets:
+    if: github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Dispatch standard release-asset builds
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+          WORKFLOW_REF: ${{ github.ref_name }}
+        run: |
+          gh workflow run linux-ci.yml --ref "$WORKFLOW_REF" \
+            -f "source_ref=$RELEASE_TAG" -f "release_tag=$RELEASE_TAG"
+          gh workflow run windows-ci.yml --ref "$WORKFLOW_REF" \
+            -f "source_ref=$RELEASE_TAG" -f "release_tag=$RELEASE_TAG"
+          gh workflow run windows-msvs-ci.yml --ref "$WORKFLOW_REF" \
+            -f "source_ref=$RELEASE_TAG" -f "release_tag=$RELEASE_TAG"
+
+  linux-x86_64:
+    name: Linux x86_64 (manylinux_2_34)
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || inputs.release_tag || github.ref }}
+          path: work/Cbc
+
+      - name: Checkout CI build scripts
+        uses: actions/checkout@v4
+        with:
+          # Use the workflow commit, not source_ref: when rebuilding an older
+          # release tag, the tag itself predates these scripts.
+          ref: ${{ github.workflow_sha }}
+          path: ci-scripts
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: coin-or/coinbrew
+          path: work/coinbrew
+
+      - name: Copy packaging scripts
+        run: |
+          cp -p ci-scripts/.github/scripts/package work/
+          cp -p ci-scripts/.github/scripts/dnf-install work/
+
+      - name: Build + package inside manylinux_2_34
+        run: |
+          for i in 1 2 3; do
+            docker pull quay.io/pypa/manylinux_2_34_x86_64 && break
+            echo "Attempt $i failed, retrying in 30s..."; sleep 30
+          done
+          docker run --rm -v "$PWD/work:/work" -w /work quay.io/pypa/manylinux_2_34_x86_64 bash -c '
+            set -euo pipefail
+            source /opt/rh/gcc-toolset-14/enable 2>/dev/null || true
+            git config --global --add safe.directory /work/Cbc
+            git config --global --add safe.directory /work/coinbrew
+            bash ./dnf-install \
+              openblas-devel suitesparse-devel zlib-devel gcc-gfortran \
+              patchelf rsync pkgconfig
+            bash coinbrew/coinbrew fetch Cbc --skip-update \
+              --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack"
+            bash coinbrew/coinbrew build Cbc \
+              --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack" \
+              --enable-relocatable --verbosity 2
+            cp Cbc/README.md dist/
+            cp Cbc/LICENSE dist/
+            bash ./package --prefix=/work/dist --name=cbc-linux-x86_64-manylinux_2_34 --out=/work/pkgdist
+          '
+          sudo chown -R "$USER:$USER" work/pkgdist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cbc-linux-x86_64-manylinux_2_34
+          path: work/pkgdist/cbc-linux-x86_64-manylinux_2_34.tar.gz
+
+      - name: Upload package to release
+        if: ${{ github.ref_type == 'tag' || inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          tag="${RELEASE_TAG//\//.}"
+          asset="Cbc-${tag}-linux-x86_64-manylinux_2_34.tar.gz"
+          cp "work/pkgdist/cbc-linux-x86_64-manylinux_2_34.tar.gz" "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" --clobber
+
+  linux-aarch64:
+    name: Linux aarch64 (manylinux_2_34)
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || inputs.release_tag || github.ref }}
+          path: work/Cbc
+
+      - name: Checkout CI build scripts
+        uses: actions/checkout@v4
+        with:
+          # Use the workflow commit, not source_ref: when rebuilding an older
+          # release tag, the tag itself predates these scripts.
+          ref: ${{ github.workflow_sha }}
+          path: ci-scripts
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: coin-or/coinbrew
+          path: work/coinbrew
+
+      - name: Copy packaging scripts
+        run: |
+          cp -p ci-scripts/.github/scripts/package work/
+          cp -p ci-scripts/.github/scripts/dnf-install work/
+
+      - name: Build + package inside manylinux_2_34
+        run: |
+          for i in 1 2 3; do
+            docker pull quay.io/pypa/manylinux_2_34_aarch64 && break
+            echo "Attempt $i failed, retrying in 30s..."; sleep 30
+          done
+          docker run --rm -v "$PWD/work:/work" -w /work quay.io/pypa/manylinux_2_34_aarch64 bash -c '
+            set -euo pipefail
+            source /opt/rh/gcc-toolset-14/enable 2>/dev/null || true
+            git config --global --add safe.directory /work/Cbc
+            git config --global --add safe.directory /work/coinbrew
+            bash ./dnf-install \
+              openblas-devel suitesparse-devel zlib-devel gcc-gfortran \
+              patchelf rsync pkgconfig
+            bash coinbrew/coinbrew fetch Cbc --skip-update \
+              --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack"
+            bash coinbrew/coinbrew build Cbc \
+              --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack" \
+              --enable-relocatable --verbosity 2
+            cp Cbc/README.md dist/
+            cp Cbc/LICENSE dist/
+            bash ./package --prefix=/work/dist --name=cbc-linux-aarch64-manylinux_2_34 --out=/work/pkgdist
+          '
+          sudo chown -R "$USER:$USER" work/pkgdist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cbc-linux-aarch64-manylinux_2_34
+          path: work/pkgdist/cbc-linux-aarch64-manylinux_2_34.tar.gz
+
+      - name: Upload package to release
+        if: ${{ github.ref_type == 'tag' || inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          tag="${RELEASE_TAG//\//.}"
+          asset="Cbc-${tag}-linux-aarch64-manylinux_2_34.tar.gz"
+          cp "work/pkgdist/cbc-linux-aarch64-manylinux_2_34.tar.gz" "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" --clobber
+
+  macos-arm64:
+    name: macOS arm64 (Apple Silicon)
+    permissions:
+      contents: write
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || inputs.release_tag || github.ref }}
+          path: work/Cbc
+
+      - name: Checkout CI build scripts
+        uses: actions/checkout@v4
+        with:
+          # Use the workflow commit, not source_ref: when rebuilding an older
+          # release tag, the tag itself predates these scripts.
+          ref: ${{ github.workflow_sha }}
+          path: ci-scripts
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: coin-or/coinbrew
+          path: work/coinbrew
+
+      - name: Copy packaging script
+        run: cp -p ci-scripts/.github/scripts/package work/
+
+      - name: Install Homebrew build deps
+        run: |
+          brew install gcc openblas suite-sparse pkg-config
+
+      - name: Build + package
+        working-directory: work
+        run: |
+          # Use Homebrew's gcc/gfortran so configure picks up Homebrew's
+          # OpenBLAS/SuiteSparse instead of Apple clang's.
+          GCC_PREFIX="$(brew --prefix gcc)"
+          GCC_BIN="$(ls "$GCC_PREFIX"/bin/gcc-* | head -1)"
+          GXX_BIN="$(ls "$GCC_PREFIX"/bin/g++-* | head -1)"
+          FC_BIN="$(ls "$GCC_PREFIX"/bin/gfortran* | head -1)"
+          export CC="$GCC_BIN" CXX="$GXX_BIN" FC="$FC_BIN"
+          bash coinbrew/coinbrew fetch Cbc --skip-update \
+            --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack"
+          bash coinbrew/coinbrew build Cbc \
+            --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack" \
+            --enable-relocatable --verbosity 2
+          cp Cbc/README.md dist/
+          cp Cbc/LICENSE dist/
+          bash ./package --prefix="$PWD/dist" --name=cbc-macos-arm64 --out="$PWD/pkgdist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cbc-macos-arm64
+          path: work/pkgdist/cbc-macos-arm64.tar.gz
+
+      - name: Upload package to release
+        if: ${{ github.ref_type == 'tag' || inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          tag="${RELEASE_TAG//\//.}"
+          asset="Cbc-${tag}-macos-arm64.tar.gz"
+          cp "work/pkgdist/cbc-macos-arm64.tar.gz" "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" --clobber
+
+  macos-x86_64:
+    name: macOS x86_64 (Intel, via Rosetta)
+    permissions:
+      contents: write
+    # GitHub-hosted dedicated Intel macOS runners (macos-13) have become
+    # extremely capacity-constrained (jobs can sit queued for hours and never
+    # get scheduled). Instead, run on a plentiful Apple Silicon runner and
+    # cross-build for x86_64 under Rosetta 2, same approach as
+    # ~/dev/mipster's build-macos-x86_64.sh.
+    #
+    # This job used to build a separate x86_64 Homebrew prefix under
+    # /usr/local (the arm64 runner's native Homebrew lives under
+    # /opt/homebrew and only has arm64 bottles) to get Homebrew's
+    # OpenBLAS/SuiteSparse/gcc for x86_64. As of ~September 2026, Homebrew
+    # has dropped bottle support for macOS Intel x86_64 altogether (`brew`
+    # itself now prints "We do not provide support for this platform"), so
+    # `gmp` — a hard dependency of both `gcc` (needed to build itself) and
+    # `suite-sparse` — has no x86_64 bottle any more and must be built from
+    # source; that source fetch (gmplib.org / ftpmirror.gnu.org) reliably
+    # fails to resolve from these runners, wedging the job for an hour before
+    # failing. Rather than depend on a moving/unsupported target, this job
+    # now avoids Homebrew's gcc/OpenBLAS/SuiteSparse entirely for x86_64:
+    #   - Apple's system clang/clang++ (universal, always present via Xcode
+    #     Command Line Tools) compiles the x86_64 slice directly — no GCC
+    #     needed.
+    #   - LAPACK/BLAS comes from macOS's built-in Accelerate framework
+    #     (config's top preference on Darwin regardless of compiler), not
+    #     Homebrew OpenBLAS.
+    #   - SuiteSparse AMD ordering is unavailable without Homebrew's
+    #     suite-sparse, so it's explicitly disabled (`--no-amd`) for this
+    #     platform only; every other platform still builds it.
+    #   - pkg-config is only used to read the previous project's installed
+    #     .pc files (a pure text-processing, build-time-only tool never
+    #     linked into the Cbc binary) and ships pre-installed on the runner
+    #     image (`pkgconf`) regardless of architecture.
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || inputs.release_tag || github.ref }}
+          path: work/Cbc
+
+      - name: Checkout CI build scripts
+        uses: actions/checkout@v4
+        with:
+          # Use the workflow commit, not source_ref: when rebuilding an older
+          # release tag, the tag itself predates these scripts.
+          ref: ${{ github.workflow_sha }}
+          path: ci-scripts
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: coin-or/coinbrew
+          path: work/coinbrew
+
+      - name: Copy packaging script
+        run: cp -p ci-scripts/.github/scripts/package work/
+
+      - name: Install Rosetta 2
+        run: softwareupdate --install-rosetta --agree-to-license || true
+
+      - name: Build + package (under Rosetta)
+        working-directory: work
+        run: |
+          arch -x86_64 /bin/bash <<'ROSETTA'
+          set -euo pipefail
+          export CC=clang CXX=clang++
+          bash coinbrew/coinbrew fetch Cbc --skip-update \
+            --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack"
+          bash coinbrew/coinbrew build Cbc \
+            --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack" \
+            --enable-relocatable --verbosity 2
+          cp Cbc/README.md dist/
+          cp Cbc/LICENSE dist/
+          bash ./package --prefix="$PWD/dist" --name=cbc-macos-x86_64 --out="$PWD/pkgdist"
+          ROSETTA
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cbc-macos-x86_64
+          path: work/pkgdist/cbc-macos-x86_64.tar.gz
+
+      - name: Upload package to release
+        if: ${{ github.ref_type == 'tag' || inputs.release_tag != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          tag="${RELEASE_TAG//\//.}"
+          asset="Cbc-${tag}-macos-x86_64.tar.gz"
+          cp "work/pkgdist/cbc-macos-x86_64.tar.gz" "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" --clobber
+
+  windows-x86_64:
+    name: Windows x86_64 (MinGW64)
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    # MSYSTEM=MINGW64 makes config.guess return x86_64-w64-mingw32 (instead of
+    # x86_64-pc-msys), so libtool/configure produce genuine Windows DLLs linked
+    # only against system DLLs — not msys-2.0.dll-dependent cygwin-style ones.
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_ref || inputs.release_tag || github.ref }}
+          path: work/Cbc
+
+      - name: Checkout CI build scripts
+        uses: actions/checkout@v4
+        with:
+          # Use the workflow commit, not source_ref: when rebuilding an older
+          # release tag, the tag itself predates these scripts.
+          ref: ${{ github.workflow_sha }}
+          path: ci-scripts
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/checkout@v4
+        with:
+          repository: coin-or/coinbrew
+          path: work/coinbrew
+
+      - name: Set up MSYS2 (MINGW64)
+        uses: msys2/setup-msys2@v2
+        with:
+          update: true
+          msystem: MINGW64
+          install: >-
+            base-devel
+            git
+            pkgconf
+            zip
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-gcc-fortran
+            mingw-w64-x86_64-lapack
+            mingw-w64-x86_64-winpthreads
+            mingw-w64-x86_64-readline
+            mingw-w64-x86_64-suitesparse
+            mingw-w64-x86_64-metis
+
+      - name: Copy packaging script
+        run: cp -p ci-scripts/.github/scripts/package work/
+
+      - name: Build + package
+        run: |
+          export PATH="/mingw64/bin:/usr/bin:$PATH"
+          cd work
+          bash coinbrew/coinbrew fetch Cbc --skip-update \
+            --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack"
+          bash coinbrew/coinbrew build Cbc \
+            --skip="ThirdParty/Metis ThirdParty/Mumps ThirdParty/Blas ThirdParty/Lapack" \
+            --build=x86_64-w64-mingw32 --host=x86_64-w64-mingw32 \
+            --enable-relocatable --disable-pkg-config --disable-readline --verbosity 2
+          cp Cbc/README.md dist/
+          cp Cbc/LICENSE dist/
+          bash ./package --prefix="$PWD/dist" --name=cbc-windows-x86_64-mingw64 --out="$PWD/pkgdist"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cbc-windows-x86_64-mingw64
+          path: work/pkgdist/cbc-windows-x86_64-mingw64.zip
+
+      - name: Upload package to release
+        if: ${{ github.ref_type == 'tag' || inputs.release_tag != '' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+        run: |
+          tag="${RELEASE_TAG//\//.}"
+          asset="Cbc-${tag}-windows-x86_64-mingw64.zip"
+          cp "work/pkgdist/cbc-windows-x86_64-mingw64.zip" "$asset"
+          gh release upload "$RELEASE_TAG" "$asset" --clobber

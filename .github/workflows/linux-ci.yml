@@ -1,10 +1,6 @@
 ---
 name: Linux build and test
 
-env:
-  # h-g-s/cbc-workspace ref providing the `config`/`package` scripts.
-  WORKSPACE_REF: main
-
 on:
   workflow_dispatch:
     inputs:
@@ -103,16 +99,19 @@ jobs:
         if: ${{ matrix.build_static != true }}
         uses: actions/checkout@v6
         with:
-          repository: h-g-s/cbc-workspace
-          path: cbc-workspace
-          ref: ${{ env.WORKSPACE_REF }}
+          # Use the workflow commit, not source_ref: when rebuilding an older
+          # release tag, the tag itself predates this packaging script.
+          ref: ${{ github.workflow_sha }}
+          path: ci-scripts
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
       - name: Archive dist contents (static build)
         if: ${{ matrix.build_static == true }}
         run: tar -czvf release.tar.gz -C dist .
       - name: Build relocatable bundle for shared-library build
         if: ${{ matrix.build_static != true }}
         run: |
-          bash cbc-workspace/package --prefix="$PWD/dist" --name=release --out="$PWD/pkgdist"
+          bash ci-scripts/.github/scripts/package --prefix="$PWD/dist" --name=release --out="$PWD/pkgdist"
           # `package` puts everything under a top-level `release/` directory.
           # Flatten it to keep the historical release-asset layout
           # (bin/, lib/, include/, ... directly at the archive root).

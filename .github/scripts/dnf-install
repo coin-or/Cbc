@@ -1,8 +1,8 @@
 #!/bin/bash
 # Usage: dnf-install PACKAGE...
 #
-# dnf install for the manylinux_2_34 containers of the Linux jobs in
-# sanity-tests.yml and next-release.yml. The image has EPEL enabled, so every
+# dnf install for the manylinux_2_34 containers of the Linux jobs. The image
+# has EPEL enabled, so every
 # install downloads EPEL's metadata, and an EPEL mirror that is out of sync or
 # has a bad certificate fails the job before anything is built:
 #   Error: Failed to download metadata for repo 'epel'

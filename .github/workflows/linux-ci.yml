@@ -1,7 +1,21 @@
 ---
 name: Linux build and test
+
+env:
+  # h-g-s/cbc-workspace ref providing the `config`/`package` scripts.
+  WORKSPACE_REF: main
+
 on:
   workflow_dispatch:
+    inputs:
+      source_ref:
+        description: 'Git ref to build (branch, tag, or commit). Defaults to the selected workflow ref.'
+        required: false
+        type: string
+      release_tag:
+        description: 'Existing release tag to upload assets to (e.g. releases/2.10.14). Leave empty to only produce workflow artifacts.'
+        required: false
+        type: string
   push:
     branches:
       - 'master'
@@ -24,14 +38,20 @@ on:
 jobs:
   test:
     name: Run tests
+    permissions:
+      contents: write
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
         build_static: [true, false]
         flags: [ADD_CXXFLAGS=-fvisibility=hidden]
-        download_requirements: [sudo apt install -y -qq gfortran liblapack-dev libmetis-dev libnauty-dev]
+        download_requirements: [sudo apt install -y -qq gfortran liblapack-dev libmetis-dev libnauty-dev patchelf rsync]
         include:
+          - os: ubuntu-24.04-arm
+            build_static: false
+            flags: ADD_CXXFLAGS=-fvisibility=hidden
+            download_requirements: sudo apt install -y -qq gfortran liblapack-dev libmetis-dev libnauty-dev patchelf rsync
           - os: macos-26-intel
             build_static: false
             flags: CC=clang CXX=clang++
@@ -49,6 +69,7 @@ jobs:
       - name: Checkout source
         uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.source_ref || github.ref }}
           path: ${{ github.event.repository.name }}
       - name: Install required packages from package manager
         run: ${{ matrix.download_requirements }}
@@ -74,11 +95,30 @@ jobs:
           ADD_CXXFLAGS="${ADD_CXXFLAGS}" CC=${CC} CXX=${CXX}
           [[ ${CC} ]] && CC="${CC}" || CC=""
           echo "CC=${CC}" >> $GITHUB_ENV
-      - name: Archive dist contents
+      - name: Add documentation to dist
         run: |
           cp ${{ github.event.repository.name }}/README.md dist/
           cp ${{ github.event.repository.name }}/LICENSE dist/
-          tar -czvf release.tar.gz -C dist .
+      - name: Checkout relocatable packaging script
+        if: ${{ matrix.build_static != true }}
+        uses: actions/checkout@v6
+        with:
+          repository: h-g-s/cbc-workspace
+          path: cbc-workspace
+          ref: ${{ env.WORKSPACE_REF }}
+      - name: Archive dist contents (static build)
+        if: ${{ matrix.build_static == true }}
+        run: tar -czvf release.tar.gz -C dist .
+      - name: Build relocatable bundle for shared-library build
+        if: ${{ matrix.build_static != true }}
+        run: |
+          bash cbc-workspace/package --prefix="$PWD/dist" --name=release --out="$PWD/pkgdist"
+          # `package` puts everything under a top-level `release/` directory.
+          # Flatten it to keep the historical release-asset layout
+          # (bin/, lib/, include/, ... directly at the archive root).
+          mkdir -p pkgdist/unpacked
+          tar -xzf pkgdist/release.tar.gz -C pkgdist/unpacked
+          tar -czf release.tar.gz -C pkgdist/unpacked/release .
       - name: Checkout package name generation script
         uses: actions/checkout@v6
         with:
@@ -99,13 +139,19 @@ jobs:
           name: ${{ github.event.repository.name }}-${{ env.platform_string }}.tar.gz
           path: release.tar.gz
           if-no-files-found: error
-      - name: Upload package to release
-        if: ${{ github.event_name == 'release'}}
-        uses: actions/upload-release-asset@v1
+      - name: Resolve release asset name
+        id: release_asset
+        if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          upload_url: ${{ github.event.release.upload_url }}
-          asset_path: ./release.tar.gz
-          asset_name: ${{ github.event.repository.name }}-${{ github.event.release.tag_name }}-${{ env.platform_string }}.tar.gz
-          asset_content_type: application/gzip
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          tag="${RELEASE_TAG//\//.}"
+          echo "asset_name=${{ github.event.repository.name }}-${tag}-${{ env.platform_string }}.tar.gz" >> "$GITHUB_OUTPUT"
+      - name: Upload package to release
+        if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '') }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.release_tag || github.event.release.tag_name }}
+        run: |
+          cp release.tar.gz "${{ steps.release_asset.outputs.asset_name }}"
+          gh release upload "$RELEASE_TAG" "${{ steps.release_asset.outputs.asset_name }}" --clobber
